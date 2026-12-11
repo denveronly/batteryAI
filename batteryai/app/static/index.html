@@ -113,6 +113,11 @@
         </label>
         <p class="muted" id="balanceInfo"></p>
         <label class="switch">
+          <input type="checkbox" id="hvBalanceToggle">
+          <span id="hvBalanceLabel">HV cell balance</span>
+        </label>
+        <p class="muted" id="hvBalanceInfo"></p>
+        <label class="switch">
           <input type="checkbox" id="extChargerToggle">
           <span id="extChargerLabel">External charger</span>
         </label>
@@ -271,6 +276,23 @@
       <section class="card bms-thresholds" id="bmsThresholds" hidden></section>
       <div id="bmsPacks"></div>
       <div id="deyeHvBox"></div>
+      <section class="card" id="cellHistory" hidden>
+        <div class="card-head">
+          <h2>Cell history</h2>
+          <span class="muted">Highest and lowest cell over time – which cells run ahead and which lag behind</span>
+          <select id="cellHistBattery" class="card-head-select" aria-label="Battery"></select>
+          <select id="cellHistRange" class="card-head-select" aria-label="Range">
+            <option value="24">1 day</option>
+            <option value="72" selected>3 days</option>
+            <option value="168">7 days</option>
+            <option value="720">30 days</option>
+          </select>
+        </div>
+        <div class="chart"><canvas id="cellHistChart"></canvas><div class="chart-empty" hidden></div></div>
+        <div class="cell-rank" id="cellHistRank"></div>
+        <div class="chart cell-dev-box" id="cellDevBox" hidden><canvas id="cellDevChart"></canvas><div class="chart-empty" hidden></div></div>
+        <p class="hint" id="cellHistNote"></p>
+      </section>
       <p class="hint">Live values from each battery's BMS in Home Assistant, refreshed every 10 seconds. Batteries and their entity prefixes are set in Settings → Batteries.</p>
     </div>
     <div id="bmsControl" hidden>
@@ -577,6 +599,36 @@
           <label>Battery above (%)
             <input type="number" name="balance_soc_above" min="50" max="99" step="1">
             <span class="hint">Above this SOC program 1 is set to 100% with grid charge on, held until program 1 ends, then put back.</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>HV cell balance</h2><span class="muted">Low charge current at the top of the charge so the BMS can balance the cells – a fixed rule without AI; turn it on in Battery control on the dashboard</span></div>
+        <div class="form-grid">
+          <label>Charge current entity
+            <input type="text" name="hv_balance_current_entity" list="entityList" placeholder="number.deye_grid_charging_current" autocomplete="off" spellcheck="false">
+            <span class="hint">The inverter's grid charge current (A) – a number entity of the Solarman integration.</span>
+          </label>
+          <label>Balance current (A)
+            <input type="number" name="hv_balance_amps" min="0" max="100" step="0.5">
+            <span class="hint">Set from the start level until the battery drops below the restore level.</span>
+          </label>
+          <label>Start at (%)
+            <input type="number" name="hv_balance_start_soc" min="50" max="100" step="1">
+            <span class="hint">From this SOC the charge current goes down to the balance current.</span>
+          </label>
+          <label>Restore below (%)
+            <input type="number" name="hv_balance_restore_soc" min="10" max="99" step="1">
+            <span class="hint">When the battery discharges below this, the previous current is put back.</span>
+          </label>
+          <label>Battery SOC
+            <input type="text" name="hv_balance_soc_sensor" list="entityList" placeholder="empty = the Battery SOC sensor" autocomplete="off" spellcheck="false">
+            <span class="hint">The HV battery's SOC, e.g. sensor.deye_hv1_battery_capacity_state_of_charge (optional).</span>
+          </label>
+          <label>Normal current (A)
+            <input type="number" name="hv_balance_normal_amps" min="0" step="1">
+            <span class="hint">Put back when the current before balancing is not known (it was already low). 0 = only what it was before.</span>
           </label>
         </div>
       </section>

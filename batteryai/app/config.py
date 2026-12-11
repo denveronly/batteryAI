@@ -244,6 +244,14 @@ class Options:
     notify_soc_changes: bool = True
     notify_errors: bool = True
     notify_bms_alarms: bool = True  # Battery health: BMS alarms on/cleared and BMS offline
+    # HV cell balance (hv_balance.py): at start_soc % the charge-current entity is set to a low
+    # current so the BMS can balance the cells at the top; put back below restore_soc %.
+    hv_balance_current_entity: str = ""  # e.g. number.deye_grid_charging_current (A)
+    hv_balance_soc_sensor: str = ""      # empty = the Battery SOC sensor
+    hv_balance_amps: float = 1.0
+    hv_balance_start_soc: int = 96
+    hv_balance_restore_soc: int = 94
+    hv_balance_normal_amps: float = 0.0  # put back when the previous current is not known; 0 = only what it was
     # External charger (a fixed rule, ext_charger.py): a switch turned on when the night
     # (cheapest) tariff starts if the battery is below start_below %, off at stop_at %, paused
     # while the grid draw is above grid_limit kW (back on below grid_resume kW).
@@ -475,6 +483,10 @@ def parse_settings(raw: dict[str, Any], current: Options | None = None) -> Optio
         outage_precharge_minutes=integer("outage_precharge_minutes", 5, 720),
         outage_precharge_soc_percent=integer("outage_precharge_soc_percent", 10, 100),
         deye_hv_interval_seconds=integer("deye_hv_interval_seconds", 30, 3600),
+        hv_balance_amps=decimal("hv_balance_amps", 0, 100),
+        hv_balance_start_soc=integer("hv_balance_start_soc", 50, 100),
+        hv_balance_restore_soc=integer("hv_balance_restore_soc", 10, 99),
+        hv_balance_normal_amps=decimal("hv_balance_normal_amps", 0, 1000),
         ext_charger_start_below=integer("ext_charger_start_below", 1, 100),
         ext_charger_stop_at=integer("ext_charger_stop_at", 1, 100),
         ext_charger_grid_limit_kw=decimal("ext_charger_grid_limit_kw", 0.5, 1000),
@@ -487,6 +499,13 @@ def parse_settings(raw: dict[str, Any], current: Options | None = None) -> Optio
         bms_volt_drift_warn=decimal("bms_volt_drift_warn", 0.05, 50),
         bms_volt_drift_alarm=decimal("bms_volt_drift_alarm", 0.05, 100),
     )
+    for key in ("hv_balance_current_entity", "hv_balance_soc_sensor"):
+        setattr(opts, key, entity(key, text(key)))
+    if opts.hv_balance_restore_soc >= opts.hv_balance_start_soc:
+        errors["hv_balance_restore_soc"] = "must be below the start level"
+    if opts.hv_balance_current_entity and opts.hv_balance_current_entity.split(".", 1)[0] not in (
+            "number", "input_number", "select", "input_select"):
+        errors["hv_balance_current_entity"] = "a number (or select) entity, e.g. the grid charge current"
     neg = raw.get("ext_charger_charge_negative", base.ext_charger_charge_negative)
     opts.ext_charger_charge_negative = neg if isinstance(neg, bool) else str(neg).lower() in ("1", "true", "on", "yes", "negative")
     if opts.ext_charger_grid_low_kw >= opts.ext_charger_grid_resume_kw:

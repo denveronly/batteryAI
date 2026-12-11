@@ -479,3 +479,96 @@ def controls(prefix: str, states: list[dict[str, Any]]) -> dict[str, Any]:
     numbers.sort(key=lambda n: (order.index(n["group"]), n["key"]))
     switches.sort(key=lambda x: x["key"])
     return {"prefix": prefix, "switches": switches, "numbers": numbers}
+
+
+# Cell history --------------------------------------------------------------
+
+TOP_SOC = 90  # "at the top of the charge": where cells that run ahead show
+
+
+def cell_sample(b: dict[str, Any], ts: float) -> dict[str, Any] | None:
+    """The highest and lowest cell of a battery now (and every cell of a DIY battery), in mV."""
+    main = b.get("main") or {}
+    soc = (main.get("soc") or {}).get("value") if (main.get("soc") or {}).get("available", True) else None
+    cur = (main.get("current") or {}).get("value")
+    row: dict[str, Any] = {"ts": ts, "prefix": b["prefix"], "soc": soc, "current": cur}
+    cells = [(c["n"], v) for c in b.get("cells") or [] if (v := _volts(c.get("voltage"))) is not None]
+    if len(cells) >= 2:
+        hi = max(cells, key=lambda x: x[1])
+        lo = min(cells, key=lambda x: x[1])
+        by_n = {n: round(v * 1000) for n, v in cells}
+        row.update(max_mv=round(hi[1] * 1000), max_cell=hi[0], min_mv=round(lo[1] * 1000), min_cell=lo[0],
+                   cells=[by_n.get(n) for n in range(1, max(by_n) + 1)])
+        return row
+    hi, lo = main.get("max_cell"), main.get("min_cell")
+    hv, lv = _volts(hi), _volts(lo)
+    if hv is None or lv is None:
+        return None
+    row.update(max_mv=round(hv * 1000), max_module=hi.get("module"), max_cell=hi.get("position"),
+               min_mv=round(lv * 1000), min_module=lo.get("module"), min_cell=lo.get("position"))
+    return row
+
+
+def _label(module: Any, cell: Any) -> str:
+    if module:
+        return f"module {module} · cell {cell}" if cell else f"module {module}"
+    return f"cell #{int(cell):02d}" if cell else "?"
+
+
+def cell_history(rows: list[dict[str, Any]], top_soc: float = TOP_SOC, points: int = 1500) -> dict[str, Any]:
+    """Which cells run ahead (most often the highest) and which lag behind (most often the
+    lowest) – over all samples and at the top of the charge – plus the chart series."""
+    def rank(side: str) -> list[dict[str, Any]]:
+        stats: dict[str, dict[str, Any]] = {}
+        total = top_total = 0
+        for r in rows:
+            mv = r.get(f"{side}_mv")
+            if mv is None:
+                continue
+            total += 1
+            top = r.get("soc") is not None and r["soc"] >= top_soc
+            top_total += top
+            key = _label(r.get(f"{side}_module"), r.get(f"{side}_cell"))
+            s = stats.setdefault(key, {"cell": key, "module": r.get(f"{side}_module"), "n": r.get(f"{side}_cell"),
+                                       "count": 0, "top": 0, "extreme_mv": mv})
+            s["count"] += 1
+            s["top"] += top
+            s["extreme_mv"] = max(s["extreme_mv"], mv) if side == "max" else min(s["extreme_mv"], mv)
+        out = sorted(stats.values(), key=lambda s: (s["top"], s["count"]), reverse=True)
+        for s in out:
+            s["share"] = round(100 * s["count"] / total) if total else 0
+            s["top_share"] = round(100 * s["top"] / top_total) if top_total else None
+        return out[:8]
+
+    # Every cell of a DIY battery: how far it sits from the average, overall and at the top.
+    per_cell = None
+    with_cells = [r for r in rows if r.get("cells")]
+    if with_cells:
+        n = max(len(r["cells"]) for r in with_cells)
+        acc = [[0.0, 0, 0.0, 0, None] for _ in range(n)]  # sum dev, count, sum dev top, count top, max mv
+        for r in with_cells:
+            vals = [v for v in r["cells"] if v is not None]
+            if len(vals) < 2:
+                continue
+            avg = sum(vals) / len(vals)
+            top = r.get("soc") is not None and r["soc"] >= top_soc
+            for i, v in enumerate(r["cells"]):
+                if v is None:
+                    continue
+                a = acc[i]
+                a[0] += v - avg
+                a[1] += 1
+                if top:
+                    a[2] += v - avg
+                    a[3] += 1
+                a[4] = v if a[4] is None else max(a[4], v)
+        per_cell = [{"n": i + 1, "dev_mv": round(a[0] / a[1], 1) if a[1] else None,
+                     "dev_top_mv": round(a[2] / a[3], 1) if a[3] else None, "max_mv": a[4]} for i, a in enumerate(acc)]
+
+    step = max(1, len(rows) // points)
+    series = [{"ts": r["ts"], "soc": r.get("soc"), "max_mv": r.get("max_mv"), "min_mv": r.get("min_mv"),
+               "delta_mv": (r["max_mv"] - r["min_mv"]) if r.get("max_mv") is not None and r.get("min_mv") is not None else None,
+               "max": _label(r.get("max_module"), r.get("max_cell")), "min": _label(r.get("min_module"), r.get("min_cell"))}
+              for r in rows[::step]]
+    return {"samples": series, "count": len(rows), "top_count": sum(1 for r in rows if r.get("soc") is not None and r["soc"] >= top_soc),
+            "top_soc": top_soc, "ahead": rank("max"), "behind": rank("min"), "cells": per_cell}

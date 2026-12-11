@@ -624,6 +624,7 @@ function renderControl() {
         ? `Last check ${b.last.date}: ${b.last.done ? "✓ " : "skipped – "}${b.last.reason}.`
         : b.enabled ? `Waiting for ${b.time || "06:30"}.` : "";
   renderExtCharger(c.ext_charger || {});
+  renderHvBalance(c.hv_balance || {});
   const since = c.since ? ` since ${fmtTime(c.since)}` : "";
   $("controlInfo").textContent = !c.can_write
     ? "Configure the Deye program SOC entities in Settings to control the inverter."
@@ -638,6 +639,25 @@ function renderControl() {
 
 // External charger: on in the night tariff below start_below %, off at stop_at %, paused above
 // the grid limit (ext_charger.py).
+// HV cell balance: low charge current from start_soc % so the BMS balances the cells.
+function renderHvBalance(x) {
+  $("hvBalanceToggle").checked = !!x.enabled;
+  $("hvBalanceToggle").disabled = !x.available;
+  $("hvBalanceLabel").replaceChildren("HV cell balance ", el("span", { class: "hint" },
+    `— no AI: from ${x.start_soc ?? 96}% the charge current goes down to ${x.amps ?? 1} A so the cells balance at the top; the previous current comes back below ${x.restore_soc ?? 94}% (Settings → HV cell balance)`));
+  const live = x.live || {};
+  const parts = [];
+  if (x.available) {
+    parts.push(x.active ? `⚖️ Balancing: ${fmt(live.current, 1)} A${x.previous ? ` (was ${x.previous} A)` : ""}${x.since ? ` since ${fmtTime(x.since)}` : ""}`
+      : `charge current ${live.current === null || live.current === undefined ? "—" : `${fmt(live.current, 1)} A`}`);
+    if (live.soc !== null && live.soc !== undefined) parts.push(`battery ${fmt(live.soc, 0)}%`);
+    if (live.delta_mv !== null && live.delta_mv !== undefined) parts.push(`cell delta ${fmt(live.delta_mv, 0)} mV`);
+  }
+  const status = !x.available ? "Set the charge current entity (and the battery SOC) in Settings → HV cell balance." : "";
+  const last = x.last ? `Last: ${x.last.text} (${fmtTime(x.last.ts)}).` : "";
+  $("hvBalanceInfo").textContent = [parts.join(" · "), status, last].filter(Boolean).join("  ");
+}
+
 function renderExtCharger(x) {
   $("extChargerToggle").checked = !!x.enabled;
   $("extChargerToggle").disabled = !x.available;
@@ -772,6 +792,7 @@ $("keepGridCharge").addEventListener("change", (e) => controlAction("api/control
 $("emergencyToggle").addEventListener("change", (e) => controlAction("api/control/precharge", { emergency: e.target.checked }));
 $("prechargeSmart").addEventListener("change", (e) => controlAction("api/control/precharge", { smart: e.target.checked }));
 $("balanceToggle").addEventListener("change", (e) => controlAction("api/control/balance", { enabled: e.target.checked }));
+$("hvBalanceToggle").addEventListener("change", (e) => controlAction("api/control/hv_balance", { enabled: e.target.checked }));
 $("extChargerToggle").addEventListener("change", (e) => controlAction("api/control/ext_charger", { enabled: e.target.checked }));
 $("prechargeToggle").addEventListener("change", (e) => controlAction("api/control/precharge", { enabled: e.target.checked }));
 $("chargeAll").addEventListener("click", () => {
@@ -1244,10 +1265,108 @@ async function refreshBatteries() {
   // Control (BMS switches and settings) exists only for DIY batteries.
   const controlTab = document.querySelector('[data-bsub="control"]');
   if (controlTab) controlTab.hidden = !packs.some((b) => b.kind === "diy");
+  refreshCellHistory(packs);
   if (status?.deye_hv) refreshDeyeHv();
   else $("deyeHvBox").replaceChildren();
   bmsTimer = setTimeout(refreshBatteries, 10000);
 }
+
+// Cell history: highest / lowest cell over time and which cells run ahead or lag behind.
+let cellHistLoaded = { key: "", at: 0 };
+try { const r = localStorage.getItem("batteryai-cellhist-range"); if (r) $("cellHistRange").value = r; } catch (e) {}
+function refreshCellHistory(packs, force = false) {
+  const box = $("cellHistory");
+  const list = (packs || []).filter((b) => b.found);
+  box.hidden = !list.length;
+  if (!list.length) return;
+  const sel = $("cellHistBattery");
+  const current = sel.value || (() => { try { return localStorage.getItem("batteryai-cellhist-battery"); } catch (e) { return null; } })();
+  const names = list.map((b) => `${b.prefix}:${b.name}`).join("|");
+  if (sel.dataset.names !== names) {
+    sel.dataset.names = names;
+    sel.replaceChildren(...list.map((b) => el("option", { value: b.prefix }, b.name)));
+    // An HV stack first: that is where the BMS only tells the highest and lowest cell.
+    sel.value = list.some((b) => b.prefix === current) ? current : (list.find((b) => b.kind === "hv") || list[0]).prefix;
+  }
+  const key = `${sel.value}:${$("cellHistRange").value}`;
+  if (!force && cellHistLoaded.key === key && Date.now() - cellHistLoaded.at < 120000) return;
+  cellHistLoaded = { key, at: Date.now() };
+  loadCellHistory(sel.value, Number($("cellHistRange").value));
+}
+
+async function loadCellHistory(prefix, hours) {
+  let d;
+  try {
+    d = await api(`api/batteries/${encodeURIComponent(prefix)}/cells?hours=${hours}`);
+  } catch (err) {
+    $("cellHistNote").textContent = `✕ ${err.message}`;
+    return;
+  }
+  const s = d.samples || [];
+  const pts = (k) => s.map((r) => ({ x: r.ts * 1000, y: r[k] }));
+  const opts = timeOptions("mV", {}, "Δ mV / SOC %");
+  opts.plugins.tooltip.callbacks.afterBody = (items) => {
+    const r = s[items[0]?.dataIndex];
+    return r ? [`Highest: ${r.max}`, `Lowest: ${r.min}`] : [];
+  };
+  upsertChart("cellHistChart", {
+    type: "line",
+    data: { datasets: [
+      line("Highest cell (mV)", "#e0524f", pts("max_mv")),
+      line("Lowest cell (mV)", "#3b82f6", pts("min_mv")),
+      line("Delta (mV)", "#f5a524", pts("delta_mv"), { yAxisID: "y2", borderWidth: 1.5 }),
+      line("SOC (%)", "#9aa4b0", pts("soc"), { yAxisID: "y2", borderDash: [4, 4], borderWidth: 1 }),
+    ] },
+    options: opts,
+  }, "No cell history yet – it is recorded every 3 minutes from now on.");
+
+  // Ranking: who is most often the highest (runs ahead) and the lowest (lags behind).
+  const rankTable = (title, rows, cls, hint) => el("div", { class: `cell-rank-col ${cls}` },
+    el("h3", {}, title), el("p", { class: "hint" }, hint),
+    rows.length ? el("table", { class: "cell-rank-table" },
+      el("tr", {}, el("th", {}, "Cell"), el("th", {}, "of the time"), el("th", {}, `at ≥ ${d.top_soc}% SOC`), el("th", {}, cls === "ahead" ? "highest" : "lowest")),
+      ...rows.map((r, i) => el("tr", { class: i === 0 ? "first" : "" },
+        el("td", {}, el("b", {}, r.cell)),
+        el("td", { class: "num" }, `${r.share}%`),
+        el("td", { class: "num" }, r.top_share === null ? "—" : `${r.top_share}%`),
+        el("td", { class: "num" }, `${r.extreme_mv} mV`))))
+      : el("p", { class: "muted" }, "No data yet."));
+  $("cellHistRank").replaceChildren(
+    rankTable("⬆ Run ahead", d.ahead || [], "ahead", "Most often the highest cell – it reaches the top first and stops the charge."),
+    rankTable("⬇ Lag behind", d.behind || [], "behind", "Most often the lowest cell – it is the last to fill."));
+
+  // DIY: every cell's distance from the average (at the top of the charge when there is data).
+  const cells = d.cells;
+  $("cellDevBox").hidden = !cells;
+  if (cells) {
+    const useTop = cells.some((c) => c.dev_top_mv !== null);
+    const vals = cells.map((c) => (useTop ? c.dev_top_mv : c.dev_mv));
+    upsertChart("cellDevChart", {
+      type: "bar",
+      data: { labels: cells.map((c) => `#${pad2(c.n)}`), datasets: [{
+        label: `Away from the average (mV)${useTop ? ` at ≥ ${d.top_soc}% SOC` : ""}`,
+        data: vals, backgroundColor: vals.map((v) => (v === null ? "#9aa4b0" : v >= 0 ? "#e0524fcc" : "#3b82f6cc")),
+      }] },
+      options: { responsive: true, maintainAspectRatio: false, animation: false,
+        plugins: { legend: { labels: { color: getComputedStyle(document.body).getPropertyValue("--muted") || "#888" } } },
+        scales: { y: { title: { display: true, text: "mV" } } } },
+    });
+  }
+  const span = s.length ? `${fmtTime(s[0].ts)} – ${fmtTime(s[s.length - 1].ts)}` : "";
+  $("cellHistNote").textContent = `${d.count} samples${span ? ` (${span})` : ""}, ${d.top_count} of them at ≥ ${d.top_soc}% SOC. `
+    + "A cell that is the highest at the top of the charge again and again is the one that runs ahead; "
+    + (cells ? "red bars sit above the average, blue below." : "an HV stack's BMS only tells its highest and lowest cell, so these are the cells it named.");
+}
+$("cellHistBattery").addEventListener("change", () => {
+  try { localStorage.setItem("batteryai-cellhist-battery", $("cellHistBattery").value); } catch (e) {}
+  cellHistLoaded.key = "";
+  loadCellHistory($("cellHistBattery").value, Number($("cellHistRange").value));
+});
+$("cellHistRange").addEventListener("change", () => {
+  try { localStorage.setItem("batteryai-cellhist-range", $("cellHistRange").value); } catch (e) {}
+  cellHistLoaded.key = "";
+  loadCellHistory($("cellHistBattery").value, Number($("cellHistRange").value));
+});
 
 // Deye HV packs: the raw registers read from the inverter and how each was decoded, to check
 // them against the Solarman app (and to work out the right layout when a value is off).

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.80
+
+- **Battery health → Cell history** (at the bottom): every 3 minutes the highest and lowest
+  cell of each battery is recorded (module and cell for HV stacks, every cell for DIY
+  batteries; kept 31 days). A chart of the highest / lowest cell, the delta and SOC (1, 3, 7 or
+  30 days), and two tables: **Run ahead** – the cells most often the highest, overall and at ≥ 90 %
+  SOC, with the highest voltage seen – and **Lag behind** – the cells most often the lowest. For
+  DIY batteries a bar per cell: how far it sits from the average at the top of the charge (red
+  above, blue below).
+- **HV cell balance** (fixed rule, no AI; Settings → HV cell balance, toggle in Battery control on
+  the dashboard): from 96 % the charge-current entity (e.g. the inverter's grid charge current)
+  is set to 1 A so the stack creeps to 100 % and the BMS balances the cells; the previous current
+  is held aside and put back when the battery drops below 94 % or the toggle is turned off. If
+  something changes the current while it runs, it is set back to 1 A. Start / restore levels,
+  balance current, SOC sensor and a fallback normal current are settings; each change goes to
+  the phone with the SOC-change notifications.
+
 ## 0.4.79
 
 - **Standalone container** for Docker / Umbrel / Portainer: `ghcr.io/denveronly/batteryai`

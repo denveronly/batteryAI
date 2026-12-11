@@ -98,6 +98,22 @@ CREATE TABLE IF NOT EXISTS bms_events (
     message TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_bms_events_ts ON bms_events (ts);
+-- Battery health → Cell history: the highest and lowest cell of each battery every few
+-- minutes (with module for HV stacks), and every cell's voltage for DIY batteries.
+CREATE TABLE IF NOT EXISTS cell_samples (
+    ts REAL NOT NULL,
+    prefix TEXT NOT NULL,
+    soc REAL,
+    current REAL,
+    max_mv INTEGER,
+    max_module INTEGER,
+    max_cell INTEGER,
+    min_mv INTEGER,
+    min_module INTEGER,
+    min_cell INTEGER,
+    cells TEXT                -- DIY: JSON list of every cell in mV (cell 1 first)
+);
+CREATE INDEX IF NOT EXISTS idx_cell_samples ON cell_samples (prefix, ts);
 -- False HV pack alarms logged by 0.4.64 (wrong registers); those codes are no longer used.
 DELETE FROM bms_events WHERE code IN ('bms', 'fault');
 """
@@ -545,6 +561,24 @@ class Database:
             # Keep the log small: the last year.
             self._conn.execute("DELETE FROM bms_events WHERE ts < ?", (time.time() - 366 * 86400,))
             self._conn.commit()
+
+    def add_cell_samples(self, rows: list[dict[str, Any]]) -> None:
+        if not rows:
+            return
+        keys = ("ts", "prefix", "soc", "current", "max_mv", "max_module", "max_cell", "min_mv", "min_module", "min_cell")
+        with self._lock:
+            self._conn.executemany(
+                f"INSERT INTO cell_samples ({', '.join(keys)}, cells) VALUES ({', '.join('?' * (len(keys) + 1))})",
+                [tuple(r.get(k) for k in keys) + (json.dumps(r["cells"]) if r.get("cells") else None,) for r in rows],
+            )
+            self._conn.execute("DELETE FROM cell_samples WHERE ts < ?", (time.time() - 31 * 86400,))
+            self._conn.commit()
+
+    def cell_samples(self, prefix: str, since: float) -> list[dict[str, Any]]:
+        rows = self._query("SELECT * FROM cell_samples WHERE prefix = ? AND ts >= ? ORDER BY ts", (prefix, since))
+        for r in rows:
+            r["cells"] = json.loads(r["cells"]) if r.get("cells") else None
+        return rows
 
     def bms_events(self, limit: int = 200) -> list[dict[str, Any]]:
         return self._query("SELECT ts, prefix, battery, level, code, message FROM bms_events ORDER BY ts DESC, id DESC LIMIT ?", (limit,))

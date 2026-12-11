@@ -661,3 +661,18 @@ label { align-content: start; }
 .dot-y { background: var(--warn); }
 .dot-r { background: var(--error); }
 .card-head-select { margin-left: auto; align-self: center; width: auto; padding: 4px 8px; font-size: 13px; }
+
+/* Cell history */
+#cellHistory .card-head { flex-wrap: wrap; gap: 8px; }
+#cellHistory .card-head-select + .card-head-select { margin-left: 0; }
+.cell-rank { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 14px; }
+.cell-rank-col h3 { margin: 0 0 2px; font-size: 15px; }
+.cell-rank-col.ahead h3 { color: var(--error); }
+.cell-rank-col.behind h3 { color: var(--accent); }
+.cell-rank-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.cell-rank-table th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 4px 8px 4px 0; }
+.cell-rank-table td { padding: 5px 8px 5px 0; border-top: 1px solid var(--border); }
+.cell-rank-table td.num { font-variant-numeric: tabular-nums; }
+.cell-rank-col.ahead tr.first td { background: rgba(224, 82, 79, 0.08); }
+.cell-rank-col.behind tr.first td { background: rgba(59, 130, 246, 0.08); }
+.cell-dev-box { margin-top: 14px; height: 220px; }

@@ -29,6 +29,7 @@ import bms
 import control
 import deye_hv
 import ext_charger
+import hv_balance
 import local_fast
 import local_llm
 import notify
@@ -84,6 +85,7 @@ class BatteryAI:
         self.emergency = False  # emergency outages in effect (emergency outage sensor)
         self._profile: tuple[float, dict[tuple[int, int], float]] = (0.0, {})
         self.deye_hv: dict[str, deye_hv.DeyeHvReader] = {}  # HV battery prefix → reader
+        self._cell_sampled = 0.0
         bms.configure(opts)
 
     def spawn(self, coro: Any) -> asyncio.Task:
@@ -357,6 +359,10 @@ class BatteryAI:
             except Exception:
                 _LOGGER.exception("%s failed", balance.NAME)
             try:
+                await self.check_hv_balance()
+            except Exception:
+                _LOGGER.exception("%s failed", hv_balance.NAME)
+            try:
                 await self.check_ext_charger()
             except Exception:
                 _LOGGER.exception("%s failed", ext_charger.NAME)
@@ -427,6 +433,13 @@ class BatteryAI:
         except HAError:
             return
         packs = bms.report(self.opts, states, self.hv_batteries())
+        # Cell history every 3 minutes (Battery health → Cell history).
+        now = time.time()
+        if now - self._cell_sampled >= 170:
+            self._cell_sampled = now
+            samples = [x for p in packs if p.get("found") and (x := bms.cell_sample(p, now))]
+            if samples:
+                await asyncio.to_thread(self.db.add_cell_samples, samples)
         previous = self.control.get("bms_state") or {}
         state, lines, events = bms.changes(previous, packs, time.time())
         if events:
@@ -450,6 +463,22 @@ class BatteryAI:
                     self.ha, self.opts, f"🚨 BatteryAI: battery alarm" if alarm else "🔋 BatteryAI: battery alarm cleared",
                     "\n".join(lines), kind="bms", url=self.panel_url, critical=critical,
                 )
+
+    def hv_delta_mv(self) -> float | None:
+        """Cell delta of the first HV stack read from the inverter (for HV cell balance)."""
+        for reader in self.deye_hv.values():
+            for p in reader.last.get("packs") or []:
+                d = (p.get("values") or {}).get("cell_delta_voltage") or {}
+                if d.get("ok") and d.get("value") is not None:
+                    return round(d["value"] * 1000)
+        return None
+
+    async def check_hv_balance(self) -> None:
+        """HV cell balance: low charge current at the top of the charge (hv_balance.py)."""
+        lines = await hv_balance.check(self.ha, self.opts, self.control, self.hv_delta_mv())
+        control.save_state(self.control)
+        if lines:
+            await self.notify(f"⚖️ BatteryAI: {hv_balance.NAME}", "\n".join(lines), self.opts.notify_soc_changes, "hv_balance")
 
     async def check_ext_charger(self) -> None:
         """External charger in the night tariff (fixed rule, no AI), see ext_charger.py."""
@@ -982,6 +1011,14 @@ async def status(request: web.Request) -> web.Response:
                 "keep_grid_charge": app.control.get("keep_grid_charge", False),
                 "precharge_smart_applies": not opts.single_price and bool(opts.outage_duration_sensor),
                 "outage_plan": app.outage_plan,
+                "hv_balance": {
+                    **hv_balance.state(app.control),
+                    "available": bool(opts.hv_balance_current_entity) and bool(opts.hv_balance_soc_sensor or opts.battery_soc_sensor),
+                    "entity": opts.hv_balance_current_entity,
+                    "amps": opts.hv_balance_amps,
+                    "start_soc": opts.hv_balance_start_soc,
+                    "restore_soc": opts.hv_balance_restore_soc,
+                },
                 "ext_charger": {
                     **ext_charger.state(app.control),
                     "available": bool(opts.ext_charger_switch) and bool(opts.ext_charger_soc_sensor or opts.battery_soc_sensor),
@@ -1316,6 +1353,20 @@ async def batteries(request: web.Request) -> web.Response:
     return web.json_response({"batteries": packs, "events": events, "thresholds": thresholds})
 
 
+@routes.get(r"/api/batteries/{prefix}/cells")
+async def battery_cells(request: web.Request) -> web.Response:
+    """Battery health → Cell history: highest / lowest cell over time and which cells run
+    ahead or lag behind (?hours=72)."""
+    app = _app(request)
+    prefix = request.match_info["prefix"]
+    try:
+        hours = max(1, min(31 * 24, int(request.query.get("hours", "72"))))
+    except ValueError:
+        hours = 72
+    rows = await asyncio.to_thread(app.db.cell_samples, prefix, time.time() - hours * 3600)
+    return web.json_response({"prefix": prefix, "hours": hours, **bms.cell_history(rows)})
+
+
 @routes.post("/api/batteries/thresholds")
 async def battery_thresholds(request: web.Request) -> web.Response:
     """Battery health → Thresholds: yellow / red limits for cell delta, SOC and voltage drift."""
@@ -1622,6 +1673,18 @@ async def set_keep_grid_charge(request: web.Request) -> web.Response:
     control.save_state(app.control)
     _LOGGER.info("Grid charge %s by predictions", "left alone" if app.control["keep_grid_charge"] else "set")
     return web.json_response({"keep": app.control["keep_grid_charge"]})
+
+
+@routes.post("/api/control/hv_balance")
+async def set_hv_balance(request: web.Request) -> web.Response:
+    """Body {"enabled": bool}: HV cell balance on/off; off puts the charge current back."""
+    app = _app(request)
+    enabled = bool((await request.json()).get("enabled"))
+    hv_balance.state(app.control)["enabled"] = enabled
+    control.save_state(app.control)
+    _LOGGER.info("%s %s", hv_balance.NAME, "on" if enabled else "off")
+    await app.check_hv_balance()
+    return web.json_response({"enabled": enabled})
 
 
 @routes.post("/api/control/ext_charger")
