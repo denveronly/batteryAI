@@ -676,3 +676,6 @@ label { align-content: start; }
 .cell-rank-col.ahead tr.first td { background: rgba(224, 82, 79, 0.08); }
 .cell-rank-col.behind tr.first td { background: rgba(59, 130, 246, 0.08); }
 .cell-dev-box { margin-top: 14px; height: 220px; }
+.card-head-tick { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; margin-left: 4px; cursor: pointer; }
+.card-head-tick input { width: auto; margin: 0; }
+section.card.feature-off > :not(.card-head) { opacity: 0.45; pointer-events: none; }

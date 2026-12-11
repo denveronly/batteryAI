@@ -246,6 +246,7 @@ class Options:
     notify_bms_alarms: bool = True  # Battery health: BMS alarms on/cleared and BMS offline
     # HV cell balance (hv_balance.py): at start_soc % the charge-current entity is set to a low
     # current so the BMS can balance the cells at the top; put back below restore_soc %.
+    hv_balance_feature: bool = True  # Settings tick: off = HV cell balance is off and hidden
     hv_balance_current_entity: str = ""  # e.g. number.deye_grid_charging_current (A)
     hv_balance_soc_sensor: str = ""      # empty = the Battery SOC sensor
     hv_balance_amps: float = 1.0
@@ -255,6 +256,7 @@ class Options:
     # External charger (a fixed rule, ext_charger.py): a switch turned on when the night
     # (cheapest) tariff starts if the battery is below start_below %, off at stop_at %, paused
     # while the grid draw is above grid_limit kW (back on below grid_resume kW).
+    ext_charger_feature: bool = True  # Settings tick: off = the whole external charger is off and hidden
     ext_charger_switch: str = ""
     ext_charger_power_sensor: str = ""  # its consumption (W or kW), shown on the dashboard
     ext_charger_grid_sensor: str = ""   # grid power now (W or kW)
@@ -743,7 +745,8 @@ def parse_settings(raw: dict[str, Any], current: Options | None = None) -> Optio
         if not re.match(r"^[a-z0-9_]+$", service):
             errors["notify_services"] = f"'{service}' is not a notify service name"
         opts.notify_services.append(service)
-    for key in ("notify_predictions", "notify_soc_changes", "notify_errors", "notify_bms_alarms", "notify_bms_critical"):
+    for key in ("notify_predictions", "notify_soc_changes", "notify_errors", "notify_bms_alarms", "notify_bms_critical",
+                "ext_charger_feature", "hv_balance_feature"):
         value = raw.get(key, getattr(base, key))
         setattr(opts, key, value if isinstance(value, bool) else str(value).lower() in ("1", "true", "on", "yes"))
 

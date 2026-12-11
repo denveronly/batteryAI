@@ -149,7 +149,7 @@ async def check(ha: HomeAssistant, opts: Options, ctl: dict[str, Any], tz: tzinf
         lines.append(f"{'⚡ on' if on else '⏹ off'} – {text}")
         _LOGGER.info("%s %s: %s", NAME, "on" if on else "off", text)
 
-    if not st.get("enabled"):
+    if not st.get("enabled") or not opts.ext_charger_feature:
         if st.get("on_by_us") and is_on:
             await turn(False, "the rule was switched off")
         st["on_by_us"] = False

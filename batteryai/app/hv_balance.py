@@ -76,7 +76,7 @@ async def check(ha: HomeAssistant, opts: Options, ctl: dict[str, Any], delta_mv:
             st["last"] = {"ts": time.time(), "text": why}
         st.update(active=False, previous=None, since=None)
 
-    if not st.get("enabled"):
+    if not st.get("enabled") or not opts.hv_balance_feature:
         if st.get("active"):
             await restore("switched off")
         return lines

@@ -92,7 +92,8 @@ async function refreshLlmStatus() {
     showResult($("llmStatus"), d.error ? "error" : "warn", d.error ? `✕ Download failed: ${d.error}` : `⚠ Model not downloaded yet (about 2 GB, stored in the add-on's /data, excluded from backups).`);
   }
 }
-const CHECKBOXES = ["notify_predictions", "notify_soc_changes", "notify_errors", "notify_bms_alarms", "notify_bms_critical"];
+const CHECKBOXES = ["notify_predictions", "notify_soc_changes", "notify_errors", "notify_bms_alarms", "notify_bms_critical",
+  "ext_charger_feature", "hv_balance_feature"];
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 const PROGRAMS = 6;
 
@@ -529,7 +530,10 @@ function fillForm(s) {
   strictnessText();
   field("analysis_times_list").value = (s.analysis_times_list || []).join(", ");
   field("notify_services").value = (s.notify_services || []).join(", ");
-  for (const key of CHECKBOXES) field(key).checked = !!s[key];
+  for (const key of CHECKBOXES) {
+    field(key).checked = !!s[key];
+    field(key).dispatchEvent(new Event("change")); // "Enabled" ticks dim their card
+  }
   updateEngineView();
   field("claude_api_key").value = "";
   field("ha_token").value = "";
@@ -869,6 +873,14 @@ function strictnessText() {
       : `Strict +${k}: outage reserves ${reserve} %, room for PV ${room} % of the setting, every program at least the minimum SOC + ${3 * k} %.`;
 }
 field("prediction_strictness").addEventListener("input", strictnessText);
+
+// "Enabled" tick in a card's title: unticked dims the card's fields (the feature is off and
+// hidden on the dashboard; its settings are kept).
+for (const tick of document.querySelectorAll("#view-settings .card-head-tick input")) {
+  const card = tick.closest("section.card");
+  const sync = () => card.classList.toggle("feature-off", !tick.checked);
+  tick.addEventListener("change", sync);
+}
 
 // Foldable cards ---------------------------------------------------------------
 // Every card in Settings folds by clicking its title row (not its buttons); folded cards

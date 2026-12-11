@@ -112,12 +112,12 @@
           <span id="balanceLabel">Cell Balance to 100% in morning</span>
         </label>
         <p class="muted" id="balanceInfo"></p>
-        <label class="switch">
+        <label class="switch" id="hvBalanceRow">
           <input type="checkbox" id="hvBalanceToggle">
           <span id="hvBalanceLabel">HV cell balance</span>
         </label>
         <p class="muted" id="hvBalanceInfo"></p>
-        <label class="switch">
+        <label class="switch" id="extChargerRow">
           <input type="checkbox" id="extChargerToggle">
           <span id="extChargerLabel">External charger</span>
         </label>
@@ -604,7 +604,7 @@
       </section>
 
       <section class="card">
-        <div class="card-head"><h2>HV cell balance</h2><span class="muted">Low charge current at the top of the charge so the BMS can balance the cells – a fixed rule without AI; turn it on in Battery control on the dashboard</span></div>
+        <div class="card-head"><h2>HV cell balance</h2><label class="card-head-tick"><input type="checkbox" name="hv_balance_feature"> Enabled</label><span class="muted">Low charge current at the top of the charge so the BMS can balance the cells – a fixed rule without AI; turn it on in Battery control on the dashboard</span></div>
         <div class="form-grid">
           <label>Charge current entity
             <input type="text" name="hv_balance_current_entity" list="entityList" placeholder="number.deye_grid_charging_current" autocomplete="off" spellcheck="false">
@@ -634,7 +634,7 @@
       </section>
 
       <section class="card">
-        <div class="card-head"><h2>External charger</h2><span class="muted">A separate charger switched by fixed rules (no AI): on in the night tariff or while the inverters charge the battery, off at the stop level, above the grid limit or with little grid draw – turn it on in Battery control on the dashboard</span></div>
+        <div class="card-head"><h2>External charger</h2><label class="card-head-tick"><input type="checkbox" name="ext_charger_feature"> Enabled</label><span class="muted">A separate charger switched by fixed rules (no AI): on in the night tariff or while the inverters charge the battery, off at the stop level, above the grid limit or with little grid draw – turn it on in Battery control on the dashboard</span></div>
         <div class="form-grid">
           <label>Charger switch
             <input type="text" name="ext_charger_switch" list="entityList" placeholder="switch.battery_charger" autocomplete="off" spellcheck="false">

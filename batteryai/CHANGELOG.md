@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.81
+
+- Settings → External charger and HV cell balance: an **Enabled** tick next to the title.
+  Unticked, the feature is fully off (a charger BatteryAI turned on is turned off, a lowered
+  charge current is put back), its row disappears from Battery control on the dashboard and
+  its fields are dimmed – the settings are kept for when it is ticked again.
+
 ## 0.4.80
 
 - **Battery health → Cell history** (at the bottom): every 3 minutes the highest and lowest

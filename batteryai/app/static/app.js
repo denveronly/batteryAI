@@ -641,6 +641,10 @@ function renderControl() {
 // the grid limit (ext_charger.py).
 // HV cell balance: low charge current from start_soc % so the BMS balances the cells.
 function renderHvBalance(x) {
+  const off = x.feature === false;
+  $("hvBalanceRow").hidden = off;
+  $("hvBalanceInfo").hidden = off;
+  if (off) return;
   $("hvBalanceToggle").checked = !!x.enabled;
   $("hvBalanceToggle").disabled = !x.available;
   $("hvBalanceLabel").replaceChildren("HV cell balance ", el("span", { class: "hint" },
@@ -659,6 +663,10 @@ function renderHvBalance(x) {
 }
 
 function renderExtCharger(x) {
+  const off = x.feature === false;
+  $("extChargerRow").hidden = off;
+  $("extChargerInfo").hidden = off;
+  if (off) return;
   $("extChargerToggle").checked = !!x.enabled;
   $("extChargerToggle").disabled = !x.available;
   $("extChargerLabel").replaceChildren("External charger ", el("span", { class: "hint" },

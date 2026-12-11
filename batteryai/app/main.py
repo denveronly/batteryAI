@@ -1013,6 +1013,7 @@ async def status(request: web.Request) -> web.Response:
                 "outage_plan": app.outage_plan,
                 "hv_balance": {
                     **hv_balance.state(app.control),
+                    "feature": opts.hv_balance_feature,
                     "available": bool(opts.hv_balance_current_entity) and bool(opts.hv_balance_soc_sensor or opts.battery_soc_sensor),
                     "entity": opts.hv_balance_current_entity,
                     "amps": opts.hv_balance_amps,
@@ -1021,6 +1022,7 @@ async def status(request: web.Request) -> web.Response:
                 },
                 "ext_charger": {
                     **ext_charger.state(app.control),
+                    "feature": opts.ext_charger_feature,
                     "available": bool(opts.ext_charger_switch) and bool(opts.ext_charger_soc_sensor or opts.battery_soc_sensor),
                     "switch": opts.ext_charger_switch,
                     "start_below": opts.ext_charger_start_below,
