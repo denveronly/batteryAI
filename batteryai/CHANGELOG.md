@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.82
+
+- Settings → Cell balance: an **Enabled** tick next to the title too (like External charger and
+  HV cell balance) – unticked, the morning rule is off (a held 100 % is put back), its row is
+  hidden from Battery control and the fields are dimmed.
+- Long entity names in Settings hints wrap instead of running into the next column.
+
 ## 0.4.81
 
 - Settings → External charger and HV cell balance: an **Enabled** tick next to the title.

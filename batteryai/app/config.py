@@ -246,6 +246,7 @@ class Options:
     notify_bms_alarms: bool = True  # Battery health: BMS alarms on/cleared and BMS offline
     # HV cell balance (hv_balance.py): at start_soc % the charge-current entity is set to a low
     # current so the BMS can balance the cells at the top; put back below restore_soc %.
+    balance_feature: bool = True  # Settings tick: off = Cell balance (morning) is off and hidden
     hv_balance_feature: bool = True  # Settings tick: off = HV cell balance is off and hidden
     hv_balance_current_entity: str = ""  # e.g. number.deye_grid_charging_current (A)
     hv_balance_soc_sensor: str = ""      # empty = the Battery SOC sensor
@@ -746,7 +747,7 @@ def parse_settings(raw: dict[str, Any], current: Options | None = None) -> Optio
             errors["notify_services"] = f"'{service}' is not a notify service name"
         opts.notify_services.append(service)
     for key in ("notify_predictions", "notify_soc_changes", "notify_errors", "notify_bms_alarms", "notify_bms_critical",
-                "ext_charger_feature", "hv_balance_feature"):
+                "ext_charger_feature", "hv_balance_feature", "balance_feature"):
         value = raw.get(key, getattr(base, key))
         setattr(opts, key, value if isinstance(value, bool) else str(value).lower() in ("1", "true", "on", "yes"))
 

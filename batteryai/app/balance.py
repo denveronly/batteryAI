@@ -71,7 +71,7 @@ async def check(
         if program is None:
             st["active"] = None
             return None
-        if running and st.get("enabled") and ctl.get("mode") != "charge_all":
+        if running and st.get("enabled") and opts.balance_feature and ctl.get("mode") != "charge_all":
             # Hold 100% while program 1 runs (a prediction may have lowered it).
             current = to_float((await ha.fetch_state(program.soc_entity)).get("state"))
             if current is not None and current < st["active"]["set"] - 0.5:
@@ -82,7 +82,7 @@ async def check(
             return None
         return await _restore(ha, program, ctl, st)
 
-    if not st.get("enabled") or program is None or st.get("checked") == now.date().isoformat():
+    if not st.get("enabled") or not opts.balance_feature or program is None or st.get("checked") == now.date().isoformat():
         return None
     if not 0 <= (minute - check_at(opts)) % 1440 < CHECK_WINDOW:
         return None

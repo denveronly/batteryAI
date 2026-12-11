@@ -679,3 +679,5 @@ label { align-content: start; }
 .card-head-tick { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; margin-left: 4px; cursor: pointer; }
 .card-head-tick input { width: auto; margin: 0; }
 section.card.feature-off > :not(.card-head) { opacity: 0.45; pointer-events: none; }
+/* long entity names in hints wrap instead of running into the next column */
+.form-grid .hint { overflow-wrap: anywhere; }

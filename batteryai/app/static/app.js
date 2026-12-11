@@ -610,6 +610,8 @@ function renderControl() {
             ? ` 🚨 Emergency outages: tariffs ignored, charging to ${c.precharge_soc}% before the outage.`
             : c.precharge_smart && c.outage_plan ? ` ${c.outage_plan.charge ? "⚡ Will charge: " : "✓ "}${c.outage_plan.reason}` : "");
   const b = c.balance || {};
+  $("balanceRow").hidden = b.feature === false;
+  $("balanceInfo").hidden = b.feature === false;
   $("balanceToggle").checked = !!b.enabled;
   $("balanceToggle").disabled = !c.can_write || !b.available;
   $("balanceLabel").replaceChildren(

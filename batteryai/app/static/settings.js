@@ -93,7 +93,7 @@ async function refreshLlmStatus() {
   }
 }
 const CHECKBOXES = ["notify_predictions", "notify_soc_changes", "notify_errors", "notify_bms_alarms", "notify_bms_critical",
-  "ext_charger_feature", "hv_balance_feature"];
+  "ext_charger_feature", "hv_balance_feature", "balance_feature"];
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 const PROGRAMS = 6;
 

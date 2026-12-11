@@ -107,7 +107,7 @@
           <span>Tariff-aware <span class="hint">— charge only what the outage needs: in a pricier tariff only if the battery cannot last until the outage ends; in the cheapest tariff for the outage (and until the cheap hours return)</span></span>
         </label>
         <p class="muted" id="prechargeInfo"></p>
-        <label class="switch">
+        <label class="switch" id="balanceRow">
           <input type="checkbox" id="balanceToggle">
           <span id="balanceLabel">Cell Balance to 100% in morning</span>
         </label>
@@ -590,7 +590,7 @@
       </section>
 
       <section class="card">
-        <div class="card-head"><h2>Cell balance</h2><span class="muted">Cell Balance to 100% in morning – a fixed rule without AI; turn it on in Battery control on the dashboard</span></div>
+        <div class="card-head"><h2>Cell balance</h2><label class="card-head-tick"><input type="checkbox" name="balance_feature"> Enabled</label><span class="muted">Cell Balance to 100% in morning – a fixed rule without AI; turn it on in Battery control on the dashboard</span></div>
         <div class="form-grid">
           <label>Check at
             <input type="time" name="balance_time" step="60">
