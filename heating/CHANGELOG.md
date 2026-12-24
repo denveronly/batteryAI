@@ -1,3 +1,7 @@
+## 0.7.0
+- Display-only screens described in the settings (`views`): live states, a day of history and rules in words, as a
+  tab or as a section below the rooms
+
 ## 0.6.0
 - Learns how much power each device takes: from its own meter, or from the step of the house load when it alone is
   switched. Reliable values replace the typed ones; both can be turned off

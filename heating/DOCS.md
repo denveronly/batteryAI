@@ -42,6 +42,17 @@ Open the panel, Settings. Add rooms, or load a settings file.
 The add-on option `import_settings` may hold the same JSON; it is used only while there are no rooms. Settings are in `/data/settings.json`
 and are part of Home Assistant backups. Decision changes are kept for 30 days in the log.
 
+## More screens
+
+`views` in the settings adds screens that only show and switch nothing, as a tab or below the rooms:
+
+```json
+{"views": [{"title": "Hot water", "place": "tab", "note": "", "rules": [{"when": "23:05", "what": "…"}],
+  "groups": [{"title": "Tank", "items": [{"entity": "sensor.tank", "name": "Tank"}]}]}]}
+```
+
+`place` is `tab` or `home`. A patch replaces a screen with the same title and keeps the others.
+
 ## Learning the power of devices
 
 The power of each device is needed to stay below the grid limit and to estimate the battery. A device with a

@@ -210,9 +210,45 @@ class App:
             "version": os.environ.get("HEATING_VERSION", "dev"), "error": self.error or self.store.error,
             "plan": self.result, "banya": self.store.settings["banya"]["occupied"], "log": self.log.recent(), "actions": self.log.actions(),
             "control": self.store.settings["control"]["enabled"],
+            "views": self.views(),
             "learned": self.learner.report(self.store.settings),
             "manual": {e: t for e, t in self.controller.data["manual"].items() if t > time.time()},
         })
+
+    def views(self) -> list[dict[str, Any]]:
+        """The display-only screens with live states."""
+        out = []
+        for view in self.store.settings["views"]:
+            groups = []
+            for group in view["groups"]:
+                items = []
+                for item in group["items"]:
+                    state = self.states.get(item["entity"])
+                    attributes = (state or {}).get("attributes") or {}
+                    items.append({**item, "name": item["name"] or attributes.get("friendly_name") or item["entity"],
+                                  "state": state.get("state") if state else None, "unit": attributes.get("unit_of_measurement") or "",
+                                  "since": (state or {}).get("last_changed"), "temperature": attributes.get("current_temperature"),
+                                  "target": attributes.get("temperature"), "class": attributes.get("device_class") or ""})
+                groups.append({**group, "items": items})
+            out.append({**view, "groups": groups})
+        return out
+
+    async def get_views(self, _: web.Request) -> web.Response:
+        """A day of history for everything on those screens."""
+        items = [i for v in self.store.settings["views"] for g in v["groups"] for i in g["items"]]
+        async with self.history_lock:
+            made, result = self.histories.get(-1, (0.0, {}))
+            if time.time() - made > HISTORY_AGE or result.get("ids") != sorted({i["entity"] for i in items}):
+                end = datetime.now(timezone.utc)
+                start, ids = end - timedelta(hours=24), sorted({i["entity"] for i in items})
+                try:
+                    rows = await self.ha.history(ids, start, end) if ids else {}
+                except HAError as err:
+                    return web.json_response({"error": str(err)}, status=502)
+                result = {"ids": ids, "from": round(start.timestamp()), "to": round(end.timestamp()),
+                          "items": {i["entity"]: history.view(i, rows, start.timestamp(), end.timestamp()) for i in items}}
+                self.histories[-1] = (time.time(), result)
+        return web.json_response(result)
 
     async def get_history(self, request: web.Request) -> web.Response:
         hours = int(request.query.get("hours", "24")) if request.query.get("hours", "24").isdigit() else 24
@@ -299,6 +335,7 @@ def make_app() -> web.Application:
     app.router.add_get("/", index)
     app.router.add_get("/api/status", state.status)
     app.router.add_get("/api/history", state.get_history)
+    app.router.add_get("/api/views", state.get_views)
     app.router.add_get("/api/settings", state.get_settings)
     app.router.add_post("/api/settings", state.save_settings)
     app.router.add_post("/api/control", state.switch_control)

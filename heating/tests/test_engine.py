@@ -417,3 +417,22 @@ def test_patch_changes_only_what_it_names(tmp_path):
 
 def test_empty_settings_work():
     assert plan(validate({}), {}, NIGHT, Memory())["rooms"] == []
+
+
+def test_views_are_checked_and_patched_by_title():
+    from config import patched
+    one = {"title": "Вода", "groups": [{"title": "Бак", "items": [{"entity": "sensor.tank"}, {"entity": ""}]}], "rules": [{"when": "23:05", "what": "греть"}]}
+    s = validate({"views": [one, {"title": "Воздух", "place": "home"}]})
+    assert [i["entity"] for i in s["views"][0]["groups"][0]["items"]] == ["sensor.tank"] and s["views"][1]["place"] == "home"
+    s = validate(patched(s, {"views": [{"title": "Воздух", "note": "новое"}, {"title": "Баня"}]}))
+    assert [(v["title"], v["note"]) for v in s["views"]] == [("Вода", ""), ("Воздух", "новое"), ("Баня", "")]
+    with pytest.raises(Invalid):
+        validate({"views": [{"title": "Вода", "groups": [{"items": [{"entity": "bad id"}]}]}]})
+
+
+def test_view_history_tells_runs_from_curves():
+    def row(ts, state):
+        return {"state": state, "last_updated": datetime.fromtimestamp(ts, timezone.utc).isoformat()}
+    rows = {"switch.ten": [row(0, "off"), row(3600, "on"), row(7200, "off")], "sensor.tank": [row(0, "50"), row(3600, "55")]}
+    assert history.view({"entity": "switch.ten"}, rows, 0, 86400) == {"runs": [[3600, 7200]]}
+    assert history.view({"entity": "sensor.tank"}, rows, 0, 86400)["points"][0][1] == 50

@@ -18,7 +18,8 @@ def _time(row: dict[str, Any]) -> float:
     return datetime.fromisoformat(str(row.get("last_updated") or row["last_changed"]).replace("Z", "+00:00")).timestamp()
 
 
-def series(rows: list[dict[str, Any]], start: float, end: float, attribute: str = "") -> list[list[float | None]]:
+def series(rows: list[dict[str, Any]], start: float, end: float, attribute: str = "",
+           low: float = -40, high: float = 60) -> list[list[float | None]]:
     """[[ts, mean], …] on an even grid. States hold until the next one; None where there is no data."""
     step = (end - start) / POINTS
     total, weight = [0.0] * POINTS, [0.0] * POINTS
@@ -28,7 +29,7 @@ def series(rows: list[dict[str, Any]], start: float, end: float, attribute: str 
             value = float(raw)
         except (TypeError, ValueError):
             continue
-        if not -40 < value < 60:
+        if not low < value < high:
             continue
         a, b = max(_time(row), start), min(_time(rows[i + 1]) if i + 1 < len(rows) else end, end)
         index = int((a - start) / step)
@@ -86,3 +87,12 @@ def build(settings: dict[str, Any], rows: Rows, start: float, end: float) -> dic
         "sources": ([lane("pump", pump)] if pump else []) + [lane("boiler", e) for e in settings["boiler"]["switches"]],
         "outages": runs(grid, rows.get(grid, []), start, end, lambda row: row.get("state") == "off") if grid else [],
     }
+
+
+def view(item: dict[str, Any], rows: Rows, start: float, end: float) -> dict[str, Any]:
+    """History of one entity on a display-only screen: when it was on, or its curve."""
+    found = rows.get(item["entity"], [])
+    states = {row.get("state") for row in found}
+    if states & {"on", "off"} or item["entity"].startswith("climate."):
+        return {"runs": runs(item["entity"], found, start, end)}
+    return {"points": series(found, start, end, low=-1e9, high=1e9)}

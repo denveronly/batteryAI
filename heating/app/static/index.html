@@ -4,22 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HeatAI</title>
-<link rel="stylesheet" href="static/style.css?v=060">
+<link rel="stylesheet" href="static/style.css?v=070">
 </head>
 <body>
 <header>
   <h1>HeatAI</h1>
   <button type="button" id="control" class="toggle" role="switch"><i></i><span></span></button>
-  <nav><button data-tab="home" class="on">Дом</button><button data-tab="log">Журнал</button><button data-tab="settings">Настройки</button></nav>
+  <nav><button data-tab="home" class="on">Дом</button><span id="tabs"></span><button data-tab="log">Журнал</button><button data-tab="settings">Настройки</button></nav>
 </header>
 <div id="error" class="error" role="alert" hidden></div>
 <main>
   <section id="home"></section>
+  <section id="view" hidden></section>
   <section id="log" hidden></section>
   <section id="settings" hidden></section>
 </main>
 <dialog id="room"></dialog>
 <datalist id="entities"></datalist>
-<script src="static/app.js?v=060"></script>
+<script src="static/app.js?v=070"></script>
 </body>
 </html>

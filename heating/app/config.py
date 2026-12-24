@@ -55,6 +55,9 @@ DEFAULTS: dict[str, Any] = {
     "outage_soc_eco": 70,
     "outage_soc_off": 40,
     "rooms": [],
+    # Screens that only show: [{"title", "place": "tab" | "home", "note", "groups": [{"title", "items": [{"entity", "name"}]}],
+    # "rules": [{"when", "what"}]}]
+    "views": [],
 }
 
 ROOM: dict[str, Any] = {
@@ -234,12 +237,35 @@ def validate(raw: Any) -> dict[str, Any]:
         room["devices"] = devices
         rooms.append(room)
     s["rooms"] = sorted(rooms, key=lambda r: r["priority"])
+    s["views"] = [_view(v) for v in s["views"] if isinstance(v, dict)] if isinstance(s["views"], list) else []
+    if len({v["title"] for v in s["views"]}) != len(s["views"]):
+        raise Invalid("Вкладки: названия не должны повторяться")
     return s
+
+
+def _view(raw: dict[str, Any]) -> dict[str, Any]:
+    def rows(value: Any) -> list[dict[str, Any]]:
+        return [r for r in value if isinstance(r, dict)] if isinstance(value, list) else []
+
+    def text(value: Any, size: int) -> str:
+        return str(value or "").strip()[:size]
+
+    title = text(raw.get("title"), 40)
+    if not title:
+        raise Invalid("Вкладка: нужно название")
+    groups = [{"title": text(g.get("title"), 60), "items": [
+        {"entity": entity, "name": text(i.get("name"), 80)} for i in rows(g.get("items")) if (entity := _entity(i.get("entity"), title))]}
+        for g in rows(raw.get("groups"))]
+    return {"title": title, "place": "home" if raw.get("place") == "home" else "tab", "note": text(raw.get("note"), 600), "groups": groups,
+            "rules": [{"when": text(r.get("when"), 80), "what": text(r.get("what"), 400)} for r in rows(raw.get("rules"))]}
 
 
 def patched(settings: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     """Changes only what the patch names: groups by key, rooms by name, devices by entity."""
-    out = _merge(settings, {k: v for k, v in patch.items() if k != "rooms"})
+    out = _merge(settings, {k: v for k, v in patch.items() if k not in ("rooms", "views")})
+    if isinstance(patch.get("views"), list):  # screens by title
+        named = {v.get("title"): v for v in patch["views"] if isinstance(v, dict)}
+        out["views"] = [named.pop(v["title"], v) for v in out["views"]] + list(named.values())
     for change in patch.get("rooms") or []:
         room = next((r for r in out["rooms"] if r["name"] == change.get("name")), None)
         if room is None:

@@ -267,7 +267,7 @@ function renderHome() {
   const order = [...floors.keys()].sort((a, b) => b.localeCompare(a, "ru", { numeric: true }));  // upper floors on top
   $("home").replaceChildren(
     ...p.warnings.map((w) => el("div", { className: "warning", textContent: w })), ...[presence(p), outage(p)].filter(Boolean), system(p), ...[recent(), learned()].filter(Boolean), historyBox,
-    ...order.flatMap((floor) => [el("h2", { textContent: floor || "Комнаты" }), el("div", { className: "rooms" }, floors.get(floor).map(tile))]),
+    ...order.flatMap((floor) => [el("h2", { textContent: floor || "Комнаты" }), el("div", { className: "rooms" }, floors.get(floor).map(tile))]), ...homeViews(),
     p.rooms.length ? el("p", { className: "muted small", textContent: "Оранжевым отмечено то, что должно греть по плану. Нажмите на комнату, чтобы увидеть причины и поменять настройки." })
       : el("div", { className: "panel" }, el("p", { textContent: "Комнат пока нет." }), el("button", { type: "button", className: "primary", textContent: "Добавить комнату", onclick: () => showRoom(null) })));
   renderHistory();
@@ -453,6 +453,55 @@ function renderLog() {
     el("span", {}, el("b", { textContent: `${r.what}: ${r.decision}` }), el("br"), el("span", { className: "muted small", textContent: r.reason }))]))
     : el("p", { className: "muted", textContent: "Решений пока не было." }));
 }
+// Display-only screens: live states, a day of history, and the rules in words.
+let viewPast = null, openView = null;
+const STATES = { on: "включено", off: "выключено", unavailable: "нет связи", unknown: "нет данных", open: "открыто", closed: "закрыто", heat: "обогрев", cool: "охлаждение", auto: "авто", fan_only: "вентиляция" };
+const OPENING = new Set(["door", "window", "garage_door", "opening"]);
+function viewValue(i) {
+  if (i.state == null) return "нет в HA";
+  if (OPENING.has(i.class) && ["on", "off"].includes(i.state)) return i.state === "on" ? "открыто" : "закрыто";
+  if (i.entity.startsWith("climate.") && i.temperature != null) return `${deg(i.temperature)}${i.target == null ? "" : `, цель ${deg(i.target)}`}, ${STATES[i.state] || i.state}`;
+  if (STATES[i.state]) return STATES[i.state];
+  const n = Number(i.state);
+  if (i.state.trim() !== "" && Number.isFinite(n)) return `${n.toLocaleString("ru", { maximumFractionDigits: 1 })}${i.unit ? ` ${i.unit}` : ""}`;
+  const time = /^\d{4}-\d\d-\d\dT/.test(i.state) && new Date(i.state);
+  return time ? when(time / 1000) : i.state;
+}
+function dayBar(runs) {
+  const { from, to } = viewPast, bar = el("div", { className: "day" });
+  for (const [a, b] of runs) {
+    const run = el("i", { title: `${clock(a)}–${to - b < 60 ? "сейчас" : clock(b)}, ${lasting(b - a)}` });
+    run.style.left = `${(a - from) / (to - from) * 100}%`; run.style.width = `max(2px, ${(b - a) / (to - from) * 100}%)`;
+    bar.append(run);
+  }
+  return bar;
+}
+function viewItem(i) {
+  const past = viewPast && viewPast.items[i.entity], gone = i.state == null || i.state === "unavailable";
+  const line = past && past.points && spark(past.points.filter((p) => p[1] != null));
+  const total = past && past.runs && past.runs.reduce((sum, [a, b]) => sum + b - a, 0);
+  return el("div", { className: `item${i.state === "on" ? " on" : ""}${gone ? " gone" : ""}` },
+    el("div", { className: "top" }, el("span", { textContent: i.name }), el("b", { textContent: viewValue(i) })),
+    line, past && past.runs && past.runs.length ? el("div", {}, dayBar(past.runs), el("span", { className: "muted small", textContent: `За сутки ${lasting(total)}, включений: ${past.runs.length}` }))
+      : past && past.runs && !gone ? el("span", { className: "muted small", textContent: "За сутки не включалось" }) : null);
+}
+function viewBody(v) {
+  return [v.note && el("p", { className: "muted", textContent: v.note }),
+    ...v.groups.flatMap((g) => [g.title && el("h3", { textContent: g.title }), el("div", { className: "items" }, g.items.map(viewItem))]),
+    v.rules.length ? el("h3", { textContent: "По времени и условиям" }) : null,
+    v.rules.length ? el("div", { className: "log" }, v.rules.flatMap((r) => [el("b", { textContent: r.when }), el("span", { textContent: r.what })])) : null].filter(Boolean);
+}
+function renderViews() {
+  const tabs = data.views.filter((v) => v.place === "tab");
+  $("tabs").replaceChildren(...tabs.map((v) => el("button", { type: "button", className: openView === v.title ? "on" : "", textContent: v.title, onclick: () => showTab("view", v.title) })));
+  const view = tabs.find((v) => v.title === openView);
+  $("view").replaceChildren(...(view ? [el("h2", { textContent: view.title }), el("div", { className: "panel view" }, viewBody(view))] : []));
+}
+const homeViews = () => data.views.filter((v) => v.place === "home").flatMap((v) => [el("h2", { textContent: v.title }), el("div", { className: "panel view" }, viewBody(v))]);
+async function loadViews() {
+  if (!data || !data.views.length) return;
+  try { const response = await fetch("api/views"); if (response.ok) { viewPast = await response.json(); renderViews(); renderHome(); } } catch { /* the live states stay */ }
+}
 // The main switch asks once more before it is turned on.
 let sure = 0;
 function renderControl() {
@@ -493,17 +542,20 @@ function showError(text) { $("error").hidden = !text; $("error").textContent = t
 async function refresh() {
   try {
     data = await (await fetch("api/status")).json();
-    showError(data.error); renderControl(); renderHome(); renderLog();
+    showError(data.error); renderControl(); renderHome(); renderLog(); renderViews();
   } catch { showError("Панель не получает данные от аддона."); }
 }
-document.querySelectorAll("nav button").forEach((button) => button.addEventListener("click", async () => {
-  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b === button));
-  for (const id of ["home", "log", "settings"]) $(id).hidden = id !== button.dataset.tab;
-  if (button.dataset.tab === "settings") try { await loadSettings(); renderSettings(); } catch { showError("Настройки не загрузились."); }
-}));
+async function showTab(tab, title = null) {
+  openView = title;
+  document.querySelectorAll("nav > button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+  for (const id of ["home", "view", "log", "settings"]) $(id).hidden = id !== tab;
+  if (data) renderViews();
+  if (tab === "settings") try { await loadSettings(); renderSettings(); } catch { showError("Настройки не загрузились."); }
+}
+document.querySelectorAll("nav > button").forEach((button) => button.addEventListener("click", () => showTab(button.dataset.tab)));
 $("room").addEventListener("close", () => { openRoom = null; if (!$("settings").hidden) renderSettings(); });
-refresh().then(loadHistory);
+refresh().then(() => { loadHistory(); loadViews(); });
 setInterval(() => { if (!openRoom && !historyBox.matches(":hover")) refresh(); }, 30000);
-setInterval(() => { if (!openRoom) loadHistory(); }, 300000);
+setInterval(() => { if (!openRoom) { loadHistory(); loadViews(); } }, 300000);
 let resizing;
 addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (data && data.plan) renderHistory(); }, 150); });
