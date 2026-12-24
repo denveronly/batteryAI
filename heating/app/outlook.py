@@ -1,0 +1,88 @@
+"""How long the battery lasts and when the grid returns. Pure, like the engine."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from engine import Memory, States, kilowatts, number
+
+MARGIN = 1.1   # plan for a little longer than the schedule says
+EASE = 1.4     # heating is raised again only when the battery would last this much longer than needed
+BASE_KW = 1.0  # assumed house load without heating when it is not measured
+# What each step of saving leaves of the heating.
+LEVELS = ("обычный режим", "насос экономит", "насос экономит, греем только главные комнаты", "насос остановлен")
+
+
+def moment(states: States, entity: str, now: datetime, key: str = "start_time") -> datetime | None:
+    """A time from a timestamp sensor, or from a calendar's start_time / end_time."""
+    item = states.get(entity) or {}
+    raw = (item.get("attributes") or {}).get(key) if entity.startswith("calendar.") else item.get("state")
+    try:
+        value = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return value.astimezone(now.tzinfo) if value.tzinfo else value.replace(tzinfo=now.tzinfo)
+
+
+def outlook(settings: dict[str, Any], states: States, now: datetime, memory: Memory, outage: bool,
+            heating_kw: float, keep_kw: float) -> dict[str, Any]:
+    """`heating_kw` is what heating takes from the inverter now, `keep_kw` what must run to the last."""
+    battery, rules, hp = settings["battery"], settings["outage"], settings["heat_pump"]
+    soc = number(states, settings["grid"]["soc"])
+    power = kilowatts(states, battery["power"])
+    load = kilowatts(states, battery["load"])
+    base = BASE_KW if load is None else max(0.3, load - heating_kw)
+    capacity = battery["capacity_kwh"]
+    energy = None if soc is None or capacity is None else max(0.0, soc - battery["reserve"]) / 100 * capacity
+    loads = [base + keep_kw + kw for kw in (hp["run_kw"], hp["eco_kw"], hp["eco_kw"] * 0.7, 0.0)]
+    hours = [None if energy is None else energy / kw for kw in loads]
+
+    emergency = (states.get(rules["emergency"]) or {}).get("state") == "on"
+    schedule = (states.get(rules["schedule"]) or {}).get("state")
+    returns, why = None, ""
+    if emergency:
+        why = "аварийные отключения, графику не верим"
+    elif outage and rules["schedule"] and schedule != "on":
+        why = "отключение не по графику"
+    elif outage:
+        returns = moment(states, rules["returns"], now, "end_time")
+        if returns is None or returns <= now:
+            returns, why = None, "время возврата неизвестно"
+    following = moment(states, rules["next"], now) if not outage and not emergency else None
+    if following and following <= now:
+        following = None
+    need = (returns - now).total_seconds() / 3600 if returns else rules["unknown_hours"]
+
+    level = 0
+    if outage:
+        def fits(step: int, factor: float) -> bool:
+            return hours[step] is None or hours[step] >= need * factor
+
+        level = next((i for i in range(3) if fits(i, MARGIN)), 3)
+        if soc is None:
+            level = max(level, 1)
+        elif not returns or energy is None:  # nothing to calculate with: go by the charge
+            level = max(level, 3 if soc < settings["outage_soc_off"] else 1 if soc < settings["outage_soc_eco"] else 0)
+        if soc is not None and soc <= battery["reserve"]:
+            level = 3
+        while level < memory.level and not fits(level, EASE):
+            level += 1
+        memory.level = level
+    else:
+        memory.level = 0
+    charging = not outage and soc is not None and soc < battery["charged"] and power is not None and power > 0.3
+    full_in = None
+    if charging and capacity:
+        full_in = (100 - soc) / 100 * capacity / power
+    late = bool(full_in and following and full_in > (following - now).total_seconds() / 3600)
+    return {
+        "soc": soc, "power_kw": power, "base_kw": round(base, 2), "charging": charging, "late": late,
+        "full_in_h": None if full_in is None else round(full_in, 1),
+        "hours": None if hours[level] is None else round(hours[level], 1),
+        "hours_by_level": [None if h is None else round(h, 1) for h in hours],
+        "level": level, "level_text": LEVELS[level], "need_h": round(need, 1), "emergency": emergency, "why": why,
+        "returns": returns.isoformat(timespec="minutes") if returns else None,
+        "next": following.isoformat(timespec="minutes") if following else None,
+        "out": soc is not None and soc <= battery["reserve"],
+    }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -24,8 +25,24 @@ DEFAULTS: dict[str, Any] = {
     },
     "outdoor": [],               # entity ids; the median is used
     "frost_below": -5.0,         # the heat pump alone is not enough below this
-    "heat_pump": {"switch": "", "power": "", "max_kw": 8.0, "outlet": "", "setpoint": "", "lag": 7.0, "lag_min": 60},
-    "boiler": {"switches": [], "power": "", "stage_kw": 7.0, "stages": 3, "night_below": 5.0},
+    "heat_pump": {"switch": "", "power": "", "max_kw": 8.0, "outlet": "", "setpoint": "", "lag": 7.0, "lag_min": 60,
+                  "run_kw": 5.0, "eco_kw": 3.0},
+    # stages_kw: the power of each stage; any combination may be on.
+    "boiler": {"switches": [], "power": "", "stages_kw": [8.0, 13.0], "night_below": 5.0, "by_day": False},
+    "battery": {
+        "power": "", "load": "",     # battery power (+ = charging) and the house load behind the inverter
+        "capacity_kwh": None, "reserve": 15.0,
+        "charged": 95.0,             # full enough: electric comfort heating may start
+    },
+    "outage": {
+        "schedule": "",              # on = the schedule has an outage now
+        "returns": "", "next": "",   # when the grid returns, when the next outage starts
+        "emergency": "",             # on = the schedule does not hold
+        "unknown_hours": 8.0,        # to last this long when the return time is unknown
+    },
+    # A bathhouse heated by a pump that takes heat from the heating circuit in short pulses.
+    "banya": {"pump": "", "below": -3.0, "on_min": 5, "off_min": 15, "occupied": False},
+    "ramp_min": 5,               # electric heaters are switched on one at a time, this far apart
     "rooms_at_once": 2,          # rooms heated together while the heat pump is short of capacity
     "hysteresis": 0.4,
     "sensor_max_age_min": 180,
@@ -37,10 +54,13 @@ DEFAULTS: dict[str, Any] = {
 
 ROOM: dict[str, Any] = {
     "name": "", "floor": "", "priority": 1, "target": 21.0, "minimum": 18.0, "night_boost": 0.0,
+    "primary": False,    # warmed first; other rooms get electric heat after these are warm
+    "presence": False, "occupied": True,  # shown as a switch; an empty room is held at its minimum
     "sensors": [], "thermostat": "", "devices": [],
 }
 DEVICE: dict[str, Any] = {
     "entity": "", "kind": "heater", "kw": 1.0, "power": "", "phase": "",
+    "keep": False,                           # runs on battery to the last during an outage
     "window": "",                            # allowed hours; empty = the night tariff
     "on_below": None, "off_above": None,     # own room temperature thresholds instead of the room's goal
     "outdoor_max": None,                     # only when it is this cold outside or colder
@@ -80,6 +100,10 @@ def _entity(value: Any, label: str) -> str:
     return text
 
 
+def _flag(value: Any) -> bool:
+    return value is True or str(value).lower() in ("true", "1", "on")
+
+
 def _entities(value: Any, label: str) -> list[str]:
     items = value if isinstance(value, list) else str(value or "").replace(",", " ").split()
     return [entity for entity in (_entity(item, label) for item in items) if entity]
@@ -108,11 +132,31 @@ def validate(raw: Any) -> dict[str, Any]:
         hp[key] = _entity(hp[key], "Тепловой насос")
     hp["max_kw"] = _number(hp["max_kw"], "Мощность насоса", 0, 100)
     hp["lag"] = _number(hp["lag"], "Отставание подачи", 1, 40)
+    hp["run_kw"] = _number(hp["run_kw"], "Обычная мощность насоса", 0.1, 100)
+    hp["eco_kw"] = _number(hp["eco_kw"], "Мощность насоса в экономии", 0.1, 100)
     hp["lag_min"] = _number(hp["lag_min"], "Время отставания подачи", 0, 1440)
     boiler["switches"] = _entities(boiler["switches"], "Котёл")
     boiler["power"] = _entity(boiler["power"], "Котёл")
-    boiler["stage_kw"] = _number(boiler["stage_kw"], "Ступень котла", 0.1, 50)
-    boiler["stages"] = int(_number(boiler["stages"], "Число ступеней", 0, 10))
+    stages = boiler["stages_kw"]
+    if not isinstance(stages, list):
+        stages = str(stages or "").replace(";", " ").replace(", ", " ").split()
+    boiler["stages_kw"] = [_number(v, "Ступени котла", 0.1, 50) for v in stages][:5]
+    boiler["by_day"] = _flag(boiler["by_day"])
+    battery, outage, banya = s["battery"], s["outage"], s["banya"]
+    for key in ("power", "load"):
+        battery[key] = _entity(battery[key], "Батарея")
+    battery["capacity_kwh"] = _number(battery["capacity_kwh"], "Ёмкость батареи", 0.5, 1000, optional=True)
+    battery["reserve"] = _number(battery["reserve"], "Неприкосновенный остаток", 0, 90)
+    battery["charged"] = _number(battery["charged"], "Батарея заряжена от", 1, 100)
+    for key in ("schedule", "returns", "next", "emergency"):
+        outage[key] = _entity(outage[key], "Отключения")
+    outage["unknown_hours"] = _number(outage["unknown_hours"], "Часов без графика", 0.5, 72)
+    banya["pump"] = _entity(banya["pump"], "Насос бани")
+    banya["below"] = _number(banya["below"], "Мороз для бани", -40, 20)
+    banya["on_min"] = int(_number(banya["on_min"], "Импульс бани", 1, 60))
+    banya["off_min"] = int(_number(banya["off_min"], "Пауза бани", 0, 240))
+    banya["occupied"] = _flag(banya["occupied"])
+    s["ramp_min"] = _number(s["ramp_min"], "Пауза между включениями", 0, 120)
     boiler["night_below"] = _number(boiler["night_below"], "Котёл ночью", -40, 30)
     s["rooms_at_once"] = int(_number(s["rooms_at_once"], "Комнат сразу", 1, 50))
     s["hysteresis"] = _number(s["hysteresis"], "Гистерезис", 0.1, 3)
@@ -139,6 +183,8 @@ def validate(raw: Any) -> dict[str, Any]:
         room["night_boost"] = _number(room["night_boost"], f"{name}: ночью плюс", 0, 5)
         if room["minimum"] > room["target"]:
             raise Invalid(f"{name}: минимум выше цели")
+        for key in ("primary", "presence", "occupied"):
+            room[key] = _flag(room[key])
         room["sensors"] = _entities(room["sensors"], f"{name}: датчики")
         room["thermostat"] = _entity(room["thermostat"], f"{name}: термостат")
         devices = []
@@ -156,6 +202,7 @@ def validate(raw: Any) -> dict[str, Any]:
             device["power"] = _entity(device["power"], f"{name}: счётчик")
             if device["phase"] not in ("", "a", "b", "c"):
                 raise Invalid(f"{name}: фаза a, b, c или пусто")
+            device["keep"] = _flag(device["keep"])
             device["window"] = str(device["window"] or "").replace(" ", "")
             if device["window"] and not WINDOW.match(device["window"]):
                 raise Invalid(f"{name}: часы работы нужны в виде 20:00-08:00")
@@ -172,6 +219,19 @@ def validate(raw: Any) -> dict[str, Any]:
     return s
 
 
+def patched(settings: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """Changes only what the patch names: groups by key, rooms by name, devices by entity."""
+    out = _merge(settings, {k: v for k, v in patch.items() if k != "rooms"})
+    for change in patch.get("rooms") or []:
+        room = next((r for r in out["rooms"] if r["name"] == change.get("name")), None)
+        if room is None:
+            continue  # renamed or removed in the panel: that choice stays
+        room.update({k: v for k, v in change.items() if k != "devices"})
+        for device in change.get("devices") or []:
+            next((d for d in room["devices"] if d["entity"] == device.get("entity")), {}).update(device)
+    return out
+
+
 class Store:
     def __init__(self, path: Path, options: Path | None = None) -> None:
         self.path = path
@@ -182,13 +242,27 @@ class Store:
                 self.settings = validate(json.loads(path.read_text(encoding="utf-8")))
             except (OSError, ValueError) as err:
                 self.error = f"Настройки не прочитаны, взяты пустые: {err}"
-        if not self.error and not self.settings["rooms"] and options and options.exists():
-            try:
-                text = str(json.loads(options.read_text(encoding="utf-8")).get("import_settings") or "").strip()
-                if text:
-                    self.save(json.loads(text))
-            except (OSError, ValueError) as err:
-                self.error = f"import_settings из конфигурации аддона не загружены: {err}"
+        if not self.error and options and options.exists():
+            self._import(options)
+
+    def _import(self, options: Path) -> None:
+        """The add-on option import_settings: a full file while there are no rooms, or a patch
+        ({"patch": true, …}), applied once."""
+        done = self.path.with_name("imported.txt")
+        try:
+            text = str(json.loads(options.read_text(encoding="utf-8")).get("import_settings") or "").strip()
+            if not text:
+                return
+            mark, raw = hashlib.sha256(text.encode()).hexdigest(), json.loads(text)
+            if raw.pop("patch", False):
+                if done.exists() and done.read_text() == mark:
+                    return
+                self.save(patched(self.settings, raw))
+                done.write_text(mark)
+            elif not self.settings["rooms"]:
+                self.save(raw)
+        except (OSError, ValueError, AttributeError) as err:
+            self.error = f"import_settings из конфигурации аддона не загружены: {err}"
 
     def save(self, raw: Any) -> dict[str, Any]:
         settings = validate(raw)

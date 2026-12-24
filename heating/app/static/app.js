@@ -40,6 +40,39 @@ function fact(name, title, value, note, hot) {
     el("div", {}, el("span", { className: "muted small", textContent: title }), el("b", { textContent: value }),
       note && el("span", { className: "muted small", textContent: note })));
 }
+const hoursText = (h) => h == null ? "неизвестно сколько" : h > 48 ? "больше двух суток" : lasting(h * 3600);
+const at = (iso) => { const d = new Date(iso); return d.toLocaleString("ru", d.toDateString() === new Date().toDateString() ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
+function batteryNote(p) {
+  const w = p.power;
+  if (p.grid === "off") return `Отдаёт ${kw(w.power_kw == null ? null : Math.abs(w.power_kw))}`;
+  return [w.charging && `Заряжается, ${kw(w.power_kw)}${w.full_in_h ? `, полная через ${hoursText(w.full_in_h)}` : ""}`,
+    w.late && "Не успевает до отключения", w.hours != null && `Без света протянем ${hoursText(w.hours)}`, w.next && `Отключение ${at(w.next)}`].filter(Boolean).join(". ");
+}
+// Who is at home: the add-on's own switches.
+function presence(p) {
+  const items = [...p.rooms.filter((r) => r.presence).map((r) => [r.name, r.name, r.occupied]), p.banya && ["", "Баня", p.banya.occupied]].filter(Boolean);
+  if (!items.length) return null;
+  return el("div", { className: "panel presence" }, el("span", { className: "muted", textContent: "Есть люди:" }), items.map(([name, title, on]) =>
+    el("button", { type: "button", className: `toggle${on ? " on" : ""}`, role: "switch", ariaChecked: String(on), onclick: async (event) => {
+      event.currentTarget.disabled = true;
+      try {
+        const response = await fetch("api/presence", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, occupied: !on }) });
+        if (!response.ok) throw new Error();
+        await refresh();
+      } catch { await refresh(); showError("Переключатель не сработал, попробуйте ещё раз."); }
+    } }, el("i"), title)));
+}
+const STEPS = ["Всё греем", "Насос экономит", "Только главные комнаты", "Насос остановлен"];
+function outage(p) {
+  if (p.grid !== "off") return null;
+  const w = p.power;
+  return el("div", { className: "panel outage-card" }, el("div", { className: "top" }, el("h3", { textContent: "Света нет" }),
+    el("b", { textContent: w.returns ? `Ждём в ${at(w.returns)}` : "Когда вернётся, неизвестно" })),
+    el("p", { textContent: w.hours == null ? "Чтобы считать, сколько протянем, укажите ёмкость батареи в настройках."
+      : `В этом режиме батареи хватит на ${hoursText(w.hours)}, а нужно ${hoursText(w.need_h)}${w.why ? ` (${w.why})` : ""}.` }),
+    el("ol", { className: "steps" }, STEPS.map((text, i) => el("li", { className: i === w.level ? "on" : "" }, text,
+      w.hours_by_level[i] != null && el("span", { className: "muted small", textContent: hoursText(w.hours_by_level[i]) })))));
+}
 function system(p) {
   const limit = p.limit_kw, top = limit || Math.max(p.grid_kw || 0, p.planned_kw || 0, 10);
   const share = (v) => `${Math.min(100, Math.max(0, v / top * 100))}%`;
@@ -56,11 +89,13 @@ function system(p) {
     el("div", { className: "facts" },
       fact("out", "На улице", deg(p.outdoor)),
       fact("tariff", "Тариф", p.night ? "Ночной" : "Дневной"),
-      fact("battery", "Батарея", p.soc == null ? "нет данных" : `${Math.round(p.soc)}%`),
+      fact("battery", "Батарея", p.soc == null ? "нет данных" : `${Math.round(p.soc)}%`, batteryNote(p)),
       pump && fact("pump", "Тепловой насос", { on: "Работать", eco: "Экономить", off: "Выключить" }[pump.want],
-        `${capital(now(pump.running))}${pump.kw == null ? "" : `, ${kw(pump.kw)}`}. ${p.short ? `Не хватает: ${p.short_reason}` : pump.reason}`, pump.want !== "off"),
-      boiler && fact("boiler", "Электрокотёл", boiler.stages ? `Ступеней: ${boiler.stages} из ${boiler.of}` : "Не нужен",
-        `${capital(now(boiler.running))}. ${capital(boiler.reason)}`, boiler.stages > 0)));
+        `${capital(now(pump.running))}${pump.kw == null ? "" : `, ${kw(pump.kw)}`}. ${p.short ? `Не хватает: ${p.short_reason}` : capital(pump.reason)}`, pump.want !== "off"),
+      boiler && fact("boiler", "Электрокотёл", boiler.kw ? `Ступень ${boiler.stages.join(" и ")}, ${boiler.kw} кВт` : "Не нужен",
+        `${capital(now(boiler.running))}. ${capital(boiler.reason)}`, boiler.kw > 0),
+      p.banya && fact("water_floor", "Насос бани", p.banya.active ? "Импульсами" : "Выключен",
+        `${capital(now(p.banya.running))}. ${capital(p.banya.reason)}`, p.banya.active)));
 }
 function spark(points) {
   if (!points || points.length < 3) return null;
@@ -75,6 +110,7 @@ const heats = (r) => thermostatHeats(r) || r.devices.some((d) => d.want);
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 function status(room) {
   if (room.temperature == null) return "Нет температуры, комнату не трогаем";
+  if (!room.occupied && !heats(room)) return "Никто не живёт, держим минимум";
   if (!heats(room) && room.demand && !queued(room)) return `Прохладнее цели, не греем: ${room.devices.length ? room.devices[0].reason : "нечем"}`;
   if (room.critical) return "Холоднее минимума, греем без очереди";
   if (!room.demand) return "Тепло, цель достигнута";
@@ -230,7 +266,7 @@ function renderHome() {
   for (const r of p.rooms) floors.set(r.floor, [...(floors.get(r.floor) || []), r]);
   const order = [...floors.keys()].sort((a, b) => b.localeCompare(a, "ru", { numeric: true }));  // upper floors on top
   $("home").replaceChildren(
-    ...p.warnings.map((w) => el("div", { className: "warning", textContent: w })), system(p), historyBox,
+    ...p.warnings.map((w) => el("div", { className: "warning", textContent: w })), ...[presence(p), outage(p)].filter(Boolean), system(p), historyBox,
     ...order.flatMap((floor) => [el("h2", { textContent: floor || "Комнаты" }), el("div", { className: "rooms" }, floors.get(floor).map(tile))]),
     p.rooms.length ? el("p", { className: "muted small", textContent: "Оранжевым отмечено то, что аддон включил бы сейчас. Нажмите на комнату, чтобы увидеть причины и поменять настройки." })
       : el("div", { className: "panel" }, el("p", { textContent: "Комнат пока нет." }), el("button", { type: "button", className: "primary", textContent: "Добавить комнату", onclick: () => showRoom(null) })));
@@ -249,6 +285,7 @@ function hint(value) {
   return note;
 }
 function field(target, key, title, kind) {
+  if (kind === YES) return flag(target, key, title);
   const value = target[key], text = Array.isArray(value) ? value.join(", ") : value ?? "";
   let note = kind === E ? hint(text) : null;
   const input = el("input", { value: text, oninput: (e) => {
@@ -257,6 +294,9 @@ function field(target, key, title, kind) {
   } });
   if (kind === E) input.setAttribute("list", "entities"); else if (kind !== "text") input.inputMode = "decimal";
   return el("label", { className: Array.isArray(value) ? "wide" : "" }, title, input, note);
+}
+function flag(target, key, title) {
+  return choice({ get value() { return String(target[key]); }, set value(v) { target[key] = v === "true"; } }, "value", title, { false: "Нет", true: "Да" });
 }
 function choice(target, key, title, options) {
   const select = el("select", { onchange: (e) => { target[key] = e.target.value; } },
@@ -288,8 +328,8 @@ async function save(settings, note) {
 // --- One room
 const EXTRA = [["on_below", "Включать при, °"], ["off_above", "Выключать при, °"], ["outdoor_max", "Только если на улице не теплее, °"],
   ["set_day", "Уставка днём, °"], ["set_night", "Уставка ночью, °"], ["set_cold", "Уставка в холодную ночь, °"], ["cold_below", "Холодная ночь: не теплее, °"]];
-const newDevice = () => ({ entity: "", kind: "heater", kw: 1, power: "", phase: "", window: "", ...Object.fromEntries(EXTRA.map(([key]) => [key, null])) });
-const newRoom = () => ({ name: "", floor: "", priority: form.rooms.length + 1, target: 21, minimum: 18, night_boost: 0, sensors: [], thermostat: "", devices: [] });
+const newDevice = () => ({ entity: "", kind: "heater", kw: 1, power: "", phase: "", keep: false, window: "", ...Object.fromEntries(EXTRA.map(([key]) => [key, null])) });
+const newRoom = () => ({ name: "", floor: "", priority: form.rooms.length + 1, target: 21, minimum: 18, night_boost: 0, primary: false, presence: false, occupied: true, sensors: [], thermostat: "", devices: [] });
 
 function stepper(room, key, title, step, low, high, show) {
   const output = el("output", { textContent: show(room[key]) });
@@ -334,7 +374,7 @@ async function showRoom(name) {
     el("div", { className: "fields" }, choice(device, "kind", "Что это", KINDS), field(device, "entity", "Чем включается", E), field(device, "kw", "Мощность, кВт")),
     el("details", {}, el("summary", { textContent: "Часы, пороги и уставки" }), el("div", { className: "fields" },
       field(device, "window", "Часы работы, пусто = ночной тариф", "text"), EXTRA.map(([key, title]) => field(device, key, title)),
-      field(device, "power", "Счётчик мощности", E), choice(device, "phase", "Фаза", { "": "не знаю", a: "A", b: "B", c: "C" }))),
+      flag(device, "keep", "Без света греть до последнего"), field(device, "power", "Счётчик мощности", E), choice(device, "phase", "Фаза", { "": "не знаю", a: "A", b: "B", c: "C" }))),
     el("button", { type: "button", textContent: "Убрать устройство", onclick: () => { room.devices.splice(i, 1); drawDevices(); } }))),
     el("button", { type: "button", textContent: "Добавить устройство", onclick: () => { room.devices.push(newDevice()); drawDevices(); } }));
   drawDevices();
@@ -351,6 +391,7 @@ async function showRoom(name) {
       stepper(room, "priority", "Очередь, 1 = первая", 1, 1, 99, String)),
     el("details", { open: !name }, el("summary", { textContent: "Датчики, термостат и устройства" }),
       el("div", { className: "fields" }, field(room, "name", "Название", "text"), field(room, "floor", "Этаж", "text"), field(room, "night_boost", "Ночью теплее на, °"),
+        flag(room, "primary", "Главная комната: греть первой"), flag(room, "presence", "Показывать переключатель «есть люди»"),
         field(room, "thermostat", "Термостат отопления", E), field(room, "sensors", "Датчики температуры, через запятую", E)),
       el("h2", { textContent: "Устройства" }), devices),
     el("div", { className: "actions save" }, el("button", { type: "button", className: "primary", textContent: "Сохранить", onclick: async () => { if (await save(draft, note)) dialog.close(); } }),
@@ -360,16 +401,22 @@ async function showRoom(name) {
 }
 
 // --- Settings of the whole house
+const YES = "yes";
 const GENERAL = [
   ["Тариф", "tariff", [["night", "Ночной тариф", "text"], ["night_price", "Цена ночью"], ["day_price", "Цена днём"]]],
-  ["Сеть и батарея", "grid", [["limit_kw", "Лимит, кВт"], ["margin_kw", "Запас до лимита, кВт"], ["phase_limit_kw", "Лимит на фазу, кВт"], ["power", "Потребление от сети", E],
+  ["Сеть", "grid", [["limit_kw", "Лимит, кВт"], ["margin_kw", "Запас до лимита, кВт"], ["phase_limit_kw", "Лимит на фазу, кВт"], ["power", "Потребление от сети", E],
     ["phase_a", "Фаза A", E], ["phase_b", "Фаза B", E], ["phase_c", "Фаза C (можно пусто)", E], ["status", "Есть ли сеть (on/off)", E], ["soc", "Заряд батареи", E]]],
-  ["Тепловой насос", "heat_pump", [["switch", "Включение", E], ["power", "Мощность", E], ["max_kw", "Максимум, кВт"],
+  ["Тепловой насос", "heat_pump", [["switch", "Включение", E], ["power", "Мощность", E], ["max_kw", "Максимум, кВт"], ["run_kw", "Обычно берёт, кВт"], ["eco_kw", "В экономии берёт, кВт"],
     ["outlet", "Температура подачи", E], ["setpoint", "Уставка подачи", E], ["lag", "Не хватает, если подача ниже уставки на, °"], ["lag_min", "и это длится дольше, мин"]]],
-  ["Электрокотёл", "boiler", [["switches", "Выключатели, через запятую", E], ["power", "Мощность", E], ["stage_kw", "Одна ступень, кВт"], ["stages", "Ступеней"], ["night_below", "Ночью помогает ниже, °"]]],
+  ["Электрокотёл", "boiler", [["switches", "Выключатели, через запятую", E], ["power", "Мощность", E], ["stages_kw", "Мощность ступеней, кВт, через запятую"], ["night_below", "Ночью помогает ниже, °"], ["by_day", "Днём, если комната холоднее минимума", YES]]],
+  ["Батарея", "battery", [["power", "Мощность батареи (плюс = заряд)", E], ["load", "Нагрузка дома через инвертор", E], ["capacity_kwh", "Ёмкость, кВт·ч"],
+    ["reserve", "Не разряжать ниже, %"], ["charged", "Считать заряженной от, %"]]],
+  ["Отключения", "outage", [["schedule", "Отключение по графику сейчас (on/off)", E], ["returns", "Когда вернётся свет", E], ["next", "Следующее отключение", E],
+    ["emergency", "Аварийные отключения (on/off)", E], ["unknown_hours", "Если время неизвестно, тянуть, ч"]]],
+  ["Баня", "banya", [["pump", "Насос", E], ["below", "Импульсы на морозе ниже, °"], ["on_min", "Включать на, мин"], ["off_min", "Пауза, мин"]]],
   ["Правила", null, [["outdoor", "Датчики улицы, через запятую", E], ["frost_below", "Мороз: насоса не хватает ниже, °"],
     ["rooms_at_once", "Термостатов греть сразу в мороз"], ["hysteresis", "Гистерезис, °"], ["sensor_max_age_min", "Датчик устарел через, мин"],
-    ["min_switch_min", "Не переключать чаще, мин"], ["outage_soc_eco", "Без света: экономия ниже, %"], ["outage_soc_off", "Без света: выключить ниже, %"]]],
+    ["min_switch_min", "Не переключать чаще, мин"], ["ramp_min", "Обогрев включать по одному, через, мин"], ["outage_soc_eco", "Без света: экономия ниже, %"], ["outage_soc_off", "Без света: выключить ниже, %"]]],
 ];
 function renderSettings(message = "") {
   const note = el("span", { className: "muted", role: "status", textContent: message });

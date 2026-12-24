@@ -6,7 +6,11 @@ then decide which devices to hand over in a later version.
 
 ## Rules, most important first
 
-1. **Outage.** Electric heating is off. The heat pump goes to economy, then off, by battery SOC.
+1. **Outage.** Electric floors, air conditioners and the boiler are off. Heating is cut in steps: normal, heat pump in
+   economy, economy with only the primary rooms, heat pump off. The step is the mildest one with which the battery
+   lasts 10% longer than the outage; it eases only with a clear reserve. In an emergency or unscheduled outage the
+   return time is unknown: the battery then has to last `unknown_hours`, and the SOC thresholds apply too. Heaters
+   marked "to the last" run until the reserve. Afterwards devices come back one by one.
 2. **Grid limit.** Total import (and each phase, if set) stays below the limit minus the margin.
    Everything else in the house, battery charging and car charging included, is already in the meter
    reading. Rooms are served in order, so the least important ones lose power first. If the meter is
@@ -17,8 +21,13 @@ then decide which devices to hand over in a later version.
    are held at their minimum.
 5. **Price.** Electric heat for comfort runs in the night tariff, or in a device's own hours.
 
-The electric boiler helps when a room is below its minimum and the heat pump is short of capacity,
-and one stage at night when it is cold outside.
+The electric boiler runs at night only, unless allowed by day for rooms below their minimum. It bypasses the
+inverter, so while the battery charges it replaces electric floors and the heat pump goes to economy.
+
+Rooms that are not primary get electric comfort heat only when the primary rooms are warm and the battery is
+charged. A room marked empty is held at its minimum and is warmed to its goal only on such a night.
+
+The bathhouse pump runs in pulses in frost, or whenever people are there.
 
 A thermostat may be shared by rooms: it heats while any of them needs it. If it stands in the warmer
 room, its setpoint is raised, by at most 2 degrees.

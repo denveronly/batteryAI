@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import os
@@ -135,7 +136,7 @@ class App:
     async def status(self, _: web.Request) -> web.Response:
         return web.json_response({
             "version": os.environ.get("HEATING_VERSION", "dev"), "error": self.error or self.store.error,
-            "plan": self.result, "log": self.log.recent(),
+            "plan": self.result, "banya": self.store.settings["banya"]["occupied"], "log": self.log.recent(),
         })
 
     async def get_history(self, request: web.Request) -> web.Response:
@@ -161,8 +162,22 @@ class App:
     async def get_settings(self, _: web.Request) -> web.Response:
         entities = [{"id": e, "name": (s.get("attributes") or {}).get("friendly_name", ""), "state": s.get("state")}
                     for e, s in sorted(self.states.items())
-                    if e.split(".")[0] in ("sensor", "climate", "switch", "binary_sensor", "number", "input_number")]
+                    if e.split(".")[0] in ("sensor", "climate", "switch", "binary_sensor", "number", "input_number", "calendar", "input_boolean")]
         return web.json_response({"settings": self.store.settings, "entities": entities})
+
+    async def presence(self, request: web.Request) -> web.Response:
+        """{"name": room, or "" for the bathhouse, "occupied": bool}. Changes only the add-on's own settings."""
+        settings = copy.deepcopy(self.store.settings)
+        try:
+            body = await request.json()
+            name, occupied = body["name"], body["occupied"] is True
+            target = next(r for r in settings["rooms"] if r["name"] == name) if name else settings["banya"]
+        except (ValueError, KeyError, TypeError, StopIteration):
+            return web.json_response({"error": "Нет такого переключателя"}, status=400)
+        target["occupied"] = occupied
+        self.store.save(settings)
+        await self.update()
+        return web.json_response({"ok": True})
 
     async def save_settings(self, request: web.Request) -> web.Response:
         try:
@@ -197,6 +212,7 @@ def make_app() -> web.Application:
     app.router.add_get("/api/history", state.get_history)
     app.router.add_get("/api/settings", state.get_settings)
     app.router.add_post("/api/settings", state.save_settings)
+    app.router.add_post("/api/presence", state.presence)
     app.router.add_static("/static/", STATIC)
     return app
 

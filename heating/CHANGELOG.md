@@ -1,3 +1,13 @@
+## 0.4.0
+- Outage: works out how long the battery lasts and when the grid returns, and cuts heating in four steps, down to
+  stopping the heat pump. Emergency or unscheduled outages do not trust the schedule. Chosen heaters run to the last
+- After an outage, what was switched off comes back one device at a time, within the grid limit
+- Night: while the battery charges through the inverter, the boiler (8, 13 or 21 kW) replaces electric floors; on a
+  good night, once the primary rooms are warm and the battery is full, the other rooms are warmed one by one
+- Switches for who is at home; an empty room is held at its minimum
+- Bathhouse pump in pulses
+- import_settings accepts a patch that changes only what it names
+
 ## 0.3.2
 - The add-on is now called HeatAI (the slug stays `heating`, so settings and history are kept)
 - An air conditioner that cools or dries is not counted as heating

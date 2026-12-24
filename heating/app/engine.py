@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import combinations
 from statistics import median
 from typing import Any
 
@@ -25,6 +26,10 @@ class Memory:
     changed: dict[str, float] = field(default_factory=dict)
     short: bool = False
     lag_since: float | None = None
+    level: int = 0  # how far heating is cut in this outage
+    last_on: float = 0.0  # when the last electric device was allowed on
+    outage: bool = False
+    shed: set[str] = field(default_factory=set)  # what the outage switched off and is not back yet
 
 
 def number(states: States, entity: str) -> float | None:
@@ -142,44 +147,64 @@ class Budget:
 
 def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory) -> dict[str, Any]:
     """`now` is in the house's time zone. Updates `memory`."""
+    from outlook import outlook  # it uses this module's readers
+
     warnings: list[str] = []
     night = in_window(settings["tariff"]["night"], now)
     grid = grid_state(settings, states)
-    hp, boiler = settings["heat_pump"], settings["boiler"]
+    outage, grid_on = grid == "off", grid == "on"
+    hp, boiler, banya = settings["heat_pump"], settings["boiler"], settings["banya"]
     readings = [v for e in settings["outdoor"] if (v := number(states, e)) is not None]
     outdoor = round(median(readings), 1) if readings else None
-    soc = number(states, settings["grid"]["soc"])
     ts = now.timestamp()
 
-    # --- Rooms: temperature and demand
-    rooms = []
+    # --- Rooms and their devices as they are
+    rooms: list[dict[str, Any]] = []
     for item in settings["rooms"]:
         temperature, note = room_temperature(item, states, now, settings["sensor_max_age_min"])
-        goal = item["target"] + (item["night_boost"] if night else 0)
-        name, was = item["name"], memory.demand.get(item["name"], False)
         if temperature is None:
-            demand = False
-            warnings.append(f"{name}: {note}, комната не учитывается")
-        else:
-            demand = temperature < (goal if was else goal - settings["hysteresis"])
-        memory.demand[name] = demand
+            warnings.append(f"{item['name']}: {note}, комната не учитывается")
+        devices = []
+        for device in item["devices"]:
+            running = is_on(states, device["entity"])
+            actual = kilowatts(states, device["power"]) if device["power"] else None
+            devices.append({**device, "running": running,
+                            "_now_kw": actual if actual is not None else (device["kw"] if running else 0.0)})
         rooms.append({
-            "name": name, "floor": item["floor"], "priority": item["priority"], "temperature": temperature, "note": note,
-            "goal": goal, "minimum": item["minimum"], "demand": demand,
-            "critical": temperature is not None and temperature < item["minimum"],
-            "thermostat": None, "devices": [], "_item": item,
+            "name": item["name"], "floor": item["floor"], "priority": item["priority"], "temperature": temperature,
+            "note": note, "minimum": item["minimum"], "primary": item["primary"], "presence": item["presence"],
+            "occupied": item["occupied"] or not item["presence"], "thermostat": None, "devices": devices, "_item": item,
         })
-    # Below the minimum first (coldest relative to its minimum), then by priority.
-    ranked = sorted(rooms, key=lambda r: (
-        not r["critical"], r["priority"], (r["temperature"] or 0) - r["minimum"]))
 
-    # --- Is the heat pump short of capacity?
-    outlet, setpoint = number(states, hp["outlet"]), number(states, hp["setpoint"])
+    # --- Battery and outage: how far to cut, is the inverter busy charging
     hp_on = is_on(states, hp["switch"]) if hp["switch"] else None
+    hp_kw = kilowatts(states, hp["power"])
+    device_kw = sum(d["_now_kw"] for r in rooms for d in r["devices"])
+    keep_kw = sum(d["kw"] for r in rooms for d in r["devices"] if d["keep"])
+    power = outlook(settings, states, now, memory, outage,
+                    (hp_kw if hp_kw is not None else hp["run_kw"] if hp_on else 0.0) + device_kw, keep_kw)
+    level, charging = power["level"], power["charging"]
+    if outage and not memory.outage:
+        memory.shed = {d["entity"] for r in rooms for d in r["devices"]
+                       if d["running"] and not d["keep"] and d["kind"] != "water_floor"}
+    memory.outage = outage
+
+    # --- Demand. Primary rooms decide first: the others get extra heat only when these are warm.
+    def set_demand(room: dict[str, Any], comfort: bool) -> None:
+        item, temperature = room["_item"], room["temperature"]
+        goal = item["target"] + (item["night_boost"] if night and grid_on else 0) if comfort else item["minimum"]
+        was = memory.demand.get(room["name"], False)
+        demand = temperature is not None and temperature < (goal if was else goal - settings["hysteresis"])
+        memory.demand[room["name"]] = demand
+        room.update(goal=goal, demand=demand, critical=temperature is not None and temperature < item["minimum"])
+
+    primary = [r for r in rooms if r["primary"] and r["occupied"]]
+    for room in primary:
+        set_demand(room, True)
+    outlet, setpoint = number(states, hp["outlet"]), number(states, hp["setpoint"])
     edge = 1.0 if memory.short else 0.0
     frost = outdoor is not None and outdoor < settings["frost_below"] + edge
-    behind = bool(hp_on and outlet is not None and setpoint is not None
-                   and setpoint - outlet > hp["lag"] - 2 * edge)
+    behind = bool(hp_on and outlet is not None and setpoint is not None and setpoint - outlet > hp["lag"] - 2 * edge)
     if not behind:
         memory.lag_since = None
     elif memory.lag_since is None:
@@ -194,9 +219,19 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
         short_why = f"подача {outlet:g}° при уставке {setpoint:g}° дольше {hp['lag_min']:g} мин"
     else:
         short_why = "нет связи с тепловым насосом" if hp_dead else ""
+    primary_warm = not any(r["demand"] for r in primary)
+    good_night = night and grid_on and primary_warm and not charging and not short
+    for room in rooms:
+        if room not in primary:
+            # An empty room is held at its minimum and warmed up only on a good night.
+            set_demand(room, room["occupied"] or good_night)
+            if level >= 2 and not room["primary"]:
+                set_demand(room, False)
+    # Below the minimum first (coldest relative to its minimum), then by priority.
+    ranked = sorted(rooms, key=lambda r: (
+        not r["critical"], r["priority"], (r["temperature"] or 0) - r["minimum"]))
 
-    # --- Power that is already used by what we decide about
-    hp_kw = kilowatts(states, hp["power"])
+    # --- Grid budget, without the power that is already used by what we decide about
     boiler_on = any(is_on(states, e) for e in boiler["switches"])
     boiler_kw = kilowatts(states, boiler["power"])
     managed: list[tuple[str, float]] = [("", hp_kw or 0.0)]
@@ -204,43 +239,17 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
         # Without a reading a running boiler is not credited: its power then stays counted as house load.
         managed.append(("", boiler_kw or 0.0))
     for room in rooms:
-        for device in room["_item"]["devices"]:
-            actual = kilowatts(states, device["power"]) if device["power"] else None
-            running = is_on(states, device["entity"])
-            device_kw = actual if actual is not None else (device["kw"] if running else 0.0)
-            room["devices"].append({**device, "running": running, "_now_kw": device_kw})
+        for device in room["devices"]:
             if device["phase"]:
-                managed.append((device["phase"], device_kw))
+                managed.append((device["phase"], device["_now_kw"]))
             elif settings["grid"]["phase_limit_kw"] is None:
-                managed.append(("", device_kw))
+                managed.append(("", device["_now_kw"]))
             # A device on an unknown phase with a phase limit stays in the house load: the safe side.
     budget = Budget(settings, states, managed)
     if budget.limit is None and budget.phase_limit is None:
         warnings.append("Лимит сети не задан: мощность не ограничивается")
-    elif budget.blind and grid != "off":
+    elif budget.blind and not outage:
         warnings.append("Нет показаний потребления от сети: ничего нового не включаем")
-
-    # --- Heat pump: first in line, the cheapest heat
-    outage = grid == "off"
-    any_demand = any(r["demand"] or r["critical"] for r in rooms)
-    pump = {"want": "on", "reason": "основной источник тепла", "running": hp_on, "kw": hp_kw}
-    if not hp["switch"]:
-        pump = None
-    elif outage:
-        if soc is None:
-            pump.update(want="eco", reason="нет света, заряд батареи неизвестен")
-        elif soc < settings["outage_soc_off"]:
-            pump.update(want="off", reason=f"нет света, батарея {soc:g}%")
-        elif soc < settings["outage_soc_eco"]:
-            pump.update(want="eco", reason=f"нет света, батарея {soc:g}%")
-        else:
-            pump.update(reason=f"нет света, батареи хватает ({soc:g}%)")
-    elif not any_demand and not short and rooms:
-        pump.update(want="eco", reason="все комнаты прогреты")
-    if pump and not outage and pump["want"] != "off":
-        over = budget.take(max(hp_kw or 0.0, hp["max_kw"]), "", bool(hp_on), three_phase=True, force=True)
-        if over:
-            warnings.append(f"Тепловой насос: {over}. Насос оставляем, остальное отключаем")
 
     # --- Thermostats. One may serve several rooms; while capacity is short, only a few
     # thermostats heat at a time, in order of their most important waiting room.
@@ -257,7 +266,12 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
         if all(r["temperature"] is None for r in members):
             want, reason = None, "нет температуры, термостат не трогаем"  # never decide blind
         elif not cold:
-            want, reason = min(r["goal"] for r in members), "температура достигнута"
+            # The warmest wish that is already met: an empty room next to a lived-in one does not lower it.
+            want, reason = max(r["goal"] for r in members if r["temperature"] is not None), "температура достигнута"
+            if not any(r["occupied"] for r in members):
+                reason = "никто не живёт, держим минимум"
+            elif level >= 2 and not any(r["primary"] for r in members):
+                reason = "бережём батарею, держим минимум"
         elif entity not in served:
             want = max(r["minimum"] for r in members)
             reason = "ждёт очереди: сначала комнаты важнее или холоднее минимума"
@@ -275,42 +289,68 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
                 "shared": [r["name"] for r in members if r is not room],
             }
 
-    # --- Boiler: only as a backup. Rooms below minimum any time, comfort only at night.
+    # --- Heat pump: first in line, the cheapest heat
+    any_demand = any(r["demand"] or r["critical"] for r in rooms)
+    pump = {"want": "on", "reason": "основной источник тепла", "running": hp_on, "kw": hp_kw} if hp["switch"] else None
+    if pump and outage:
+        pump["want"] = ("on", "eco", "eco", "off")[level]
+        lasts = "" if power["hours"] is None else f", протянем {power['hours']:g} ч при нужных {power['need_h']:g}"
+        charge = "заряд батареи неизвестен" if power["soc"] is None else f"батарея {power['soc']:g}%"
+        pump["reason"] = f"нет света, {charge}{lasts}"
+    elif pump and not any_demand and not short and rooms:
+        pump.update(want="eco", reason="все комнаты прогреты")
+    if pump and not outage:
+        over = budget.take(max(hp_kw or 0.0, hp["max_kw"]), "", bool(hp_on), three_phase=True, force=True)
+        if over:
+            warnings.append(f"Тепловой насос: {over}. Насос оставляем, остальное отключаем")
+
+    # --- Boiler: a backup that bypasses the inverter, so it also helps while the battery charges
     backup = None
-    if boiler["stages"]:
-        backup = {"stages": 0, "of": boiler["stages"], "running": boiler_on, "reason": "тепловой насос справляется"}
-        cold = [r["name"] for members in zones.values() for r in members if r["critical"]]
-        cold_night = night and outdoor is not None and outdoor <= boiler["night_below"]
-        want_stages = 0
-        if outage or grid == "unknown":
+    if boiler["stages_kw"]:
+        backup = {"kw": 0, "stages": [], "running": boiler_on, "reason": "тепловой насос справляется"}
+        very_cold = [r["name"] for members in zones.values() for r in members if r["critical"]]
+        numbered = list(enumerate(boiler["stages_kw"], 1))
+        options = sorted((sum(kw for _, kw in picked), [i for i, _ in picked])
+                         for n in range(1, len(numbered) + 1) for picked in combinations(numbered, n))
+        why, choices = "", []
+        if outage or not grid_on:
             backup["reason"] = "нет света" if outage else "неизвестно, есть ли сеть"
-        elif short and cold:
-            want_stages, why = boiler["stages"], f"ниже минимума: {', '.join(cold)}"
-        elif waiting and (cold_night or short and night):
-            want_stages = 1
-            why = "ночной тариф, " + ("насосу не хватает мощности" if short else f"на улице {outdoor:g}°")
-        elif short and waiting:
-            backup["reason"] = "дневной тариф, минимум во всех комнатах есть"
-        elif short:
+        elif not waiting:
             backup["reason"] = "все комнаты прогреты"
+        elif not night and not (boiler["by_day"] and short and very_cold):
+            backup["reason"] = "только ночной тариф"
+        elif short and very_cold:
+            why, choices = f"ниже минимума: {', '.join(very_cold)}", options[::-1]
+        elif charging:
+            # Everything but the largest combination: the battery needs its share of the limit.
+            why, choices = "батарея заряжается через инвертор, котёл греет вместо электрических полов", \
+                (options[:-1] or options)[::-1]
+        elif short or (outdoor is not None and outdoor <= boiler["night_below"]):
+            why = "ночной тариф, " + ("насосу не хватает мощности" if short else f"на улице {outdoor:g}°")
+            choices = options[:1]
         blocked = ""
-        for _ in range(want_stages):
-            blocked = budget.take(boiler["stage_kw"], "", False, three_phase=True)
-            if blocked:
+        for kw, stages in choices:
+            blocked = budget.take(kw, "", False, three_phase=True)
+            if not blocked:
+                backup.update(kw=kw, stages=stages)
                 break
-            backup["stages"] += 1
-        if want_stages:
-            backup["reason"] = why + (f"; больше ступеней {blocked}" if blocked and backup["stages"] else f"; {blocked}" if blocked else "")
+        if why:
+            backup["reason"] = why + (f"; {blocked}" if blocked else "")
+    if pump and not outage and charging and (power["late"] or backup and backup["kw"]):
+        pump.update(want="eco", reason="не успеваем зарядить батарею до отключения" if power["late"]
+                    else "батарея заряжается, помогает котёл")
 
     # --- Local devices, room by room in rank order, the cheapest kind first
     for room in ranked:
-        devices = sorted(room["devices"], key=lambda d: KIND_ORDER[d["kind"]])
         temperature = room["temperature"]
+        room["devices"].sort(key=lambda d: KIND_ORDER[d["kind"]])
+        extra = not room["primary"] and any(r["primary"] for r in rooms)
         heating = 0  # electric sources already chosen for this room
-        for device in devices:
-            kind, before = device["kind"], memory.on.get(device["entity"])
+        for device in room["devices"]:
+            kind, entity, before = device["kind"], device["entity"], memory.on.get(device["entity"])
             demand, night_floor = room["demand"], False
-            if temperature is not None:
+            comfort = room["goal"] > room["minimum"] or room["occupied"]
+            if temperature is not None and comfort:
                 if device["on_below"] is not None:
                     demand = temperature < device["off_above"] if (before if before is not None else device["running"]) \
                         else temperature <= device["on_below"]
@@ -318,71 +358,106 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
                     demand = night_floor = temperature < room["goal"] + FLOOR_OVER
             allowed = in_window(device["window"], now) if device["window"] else night
             zone = room["_item"]["thermostat"]
-            want, why = False, "температура достигнута"
+            want, why, protected, queued = False, "температура достигнута", False, False
             if temperature is None:
                 why = "нет температуры"
             elif kind == "water_floor":
                 # Heated by the heat pump: any tariff, but it takes its turn like the thermostats.
+                protected = True
                 if pump and pump["want"] == "off":
                     why = "тепловой насос выключен"
+                elif level >= 2 and not room["primary"]:
+                    why = "бережём батарею"
                 elif not demand and not room["critical"]:
                     pass
                 elif short and zone and zone not in served and waiting:
                     why = "ждёт очереди"
                 else:
                     want, why = True, "греет тепловой насос"
-            elif outage or grid == "unknown":
+            elif outage and device["keep"]:
+                protected = True
+                if power["out"]:
+                    why = "батарея почти пуста"
+                elif demand or room["critical"]:
+                    want, why = True, "нет света, эту комнату греем до последнего"
+            elif not grid_on:
                 why = "нет света" if outage else "неизвестно, есть ли сеть"
             elif room["critical"]:
-                want, why = True, "холоднее минимума"
+                want, why, protected = True, "холоднее минимума", True
             elif not demand:
-                pass
+                why = "никто не живёт, минимум есть" if not room["occupied"] else why
             elif not allowed and not (kind == "ac" and short):
                 why = "не его часы" if device["window"] else "дневной тариф, минимум есть"
             elif device["outdoor_max"] is not None and (outdoor is None or outdoor > device["outdoor_max"]):
                 why = f"на улице теплее {device['outdoor_max']:g}°"
+            elif charging and not device["keep"]:
+                why = "сначала заряжаем батарею"
+            elif extra and not primary_warm:
+                why = "сначала " + ", ".join(r["name"] for r in primary if r["demand"])
             elif heating and kind == "heater" and device["on_below"] is None and room["goal"] - temperature < 1:
                 why = "хватает других источников"
             else:
                 want = True
                 why = "насосу не хватает мощности" if not allowed else "запасает тепло ночью" if night_floor \
                     and not room["demand"] else "по своему порогу" if device["on_below"] is not None else "ночной тариф"
-            entity = device["entity"]
             if want and device["running"] is None:
                 want, why = False, "нет связи с устройством"
-            held = before is not None and device["running"] is not None and before != want and not room["critical"] and not outage and grid == "on" \
-                and room["temperature"] is not None \
+            held = before is not None and device["running"] is not None and before != want and not room["critical"] \
+                and not protected and grid_on and temperature is not None \
                 and ts - memory.changed.get(entity, 0) < settings["min_switch_min"] * 60
             if held:
                 want, why = before, "не переключаем слишком часто"
-            if want:
+            starting = want and not protected and not before and not device["running"]
+            if starting and ts - memory.last_on < settings["ramp_min"] * 60:
+                want, why = False, "включаем по одному" + (", возвращаем после отключения" if entity in memory.shed else "")
+                queued = True
+            if want and grid_on:
                 blocked = budget.take(device["kw"], device["phase"], bool(device["running"]))
                 if blocked:
                     want, why = False, blocked
-            if before != want:
+            if want and starting:
+                memory.last_on = ts
+            if want and entity in memory.shed and grid_on:
+                memory.shed.discard(entity)
+                why += ", вернули после отключения"
+            if before != want and not queued:
                 memory.on[entity] = want
                 memory.changed[entity] = ts
             heating += want and kind != "water_floor"
             freezing = outdoor is not None and device["cold_below"] is not None and outdoor <= device["cold_below"]
-            level = device["set_day"] if not want else \
+            setting = device["set_day"] if not want else \
                 device["set_cold"] if freezing and device["set_cold"] is not None else device["set_night"]
-            device.update(want=want, reason=why, setpoint=level)
-        room["devices"] = devices
+            device.update(want=want, reason=why, setpoint=setting)
+
+    # --- Bathhouse pump: pulses, so that it does not cool the whole circuit
+    bath = None
+    if banya["pump"]:
+        cycle = banya["on_min"] + banya["off_min"]
+        pulse = int(ts // 60) % cycle < banya["on_min"]
+        freezing = outdoor is not None and outdoor < banya["below"]
+        rhythm = f"{banya['on_min']} мин через {banya['off_min']}"
+        bath = {"occupied": banya["occupied"], "running": is_on(states, banya["pump"]), "active": False, "want": False,
+                "reason": f"никого нет, на улице не холоднее {banya['below']:g}°"}
+        if outage and power["out"]:
+            bath["reason"] = "батарея почти пуста"
+        elif outage and not freezing:
+            bath["reason"] = "нет света"
+        elif freezing or banya["occupied"]:
+            bath.update(active=True, want=pulse, reason=f"{'мороз' if freezing else 'есть люди'}, импульсы: {rhythm}")
 
     for room in rooms:
         del room["_item"]
         for device in room["devices"]:
             del device["_now_kw"]
-    limit = budget.limit
     return {
-        "time": now.isoformat(timespec="seconds"), "night": night, "grid": grid, "outdoor": outdoor, "soc": soc,
-        "short": short, "short_reason": short_why,
+        "time": now.isoformat(timespec="seconds"), "night": night, "grid": grid, "outdoor": outdoor, "soc": power["soc"],
+        "short": short, "short_reason": short_why, "power": power, "good_night": good_night,
         "grid_kw": None if budget.total is None else round(budget.total, 2),
         "planned_kw": None if budget.used is None or outage else round(budget.used, 2),
-        "limit_kw": limit, "margin_kw": budget.margin,
+        "limit_kw": budget.limit, "margin_kw": budget.margin,
         "phases": {p: None if v is None else round(v, 2) for p, v in budget.phases.items()},
         "phase_limit_kw": budget.phase_limit,
-        "heat_pump": pump, "boiler": backup, "rooms": rooms, "warnings": warnings,
+        "heat_pump": pump, "boiler": backup, "banya": bath, "rooms": rooms, "warnings": warnings,
     }
 
 
@@ -393,8 +468,14 @@ def decisions(result: dict[str, Any]) -> dict[str, tuple[str, str]]:
         words = {"on": "работает", "eco": "экономный режим", "off": "выключить"}
         out["Тепловой насос"] = (words[result["heat_pump"]["want"]], result["heat_pump"]["reason"])
     if result["boiler"]:
-        stages = result["boiler"]["stages"]
-        out["Котёл"] = (f"ступеней: {stages}" if stages else "выключен", result["boiler"]["reason"])
+        stages = " и ".join(map(str, result["boiler"]["stages"]))
+        out["Котёл"] = (f"ступень {stages}, {result['boiler']['kw']:g} кВт" if stages else "выключен", result["boiler"]["reason"])
+    if result["banya"]:  # not every pulse
+        out["Баня"] = ("импульсы" if result["banya"]["active"] else "выключена", result["banya"]["reason"])
+    if result["grid"] == "off":
+        power = result["power"]
+        until = f"свет ждём в {power['returns'][11:16]}" if power["returns"] else power["why"]
+        out["Без света"] = (power["level_text"], until)
     for room in result["rooms"]:
         if room["thermostat"] and room["thermostat"]["want"] is not None:
             names = ", ".join(sorted([room["name"], *room["thermostat"]["shared"]]))

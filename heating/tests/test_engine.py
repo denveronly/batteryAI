@@ -25,9 +25,10 @@ def settings(**extra):
     return validate({
         "tariff": {"night": "23:30-07:30"},
         "grid": {"power": "sensor.grid", "status": "binary_sensor.grid", "soc": "sensor.soc", "limit_kw": 30, "margin_kw": 1},
+        "ramp_min": 0,
         "outdoor": ["sensor.out"],
         "heat_pump": {"switch": "switch.hp", "power": "sensor.hp", "max_kw": 8, "outlet": "sensor.outlet", "setpoint": "number.hp"},
-        "boiler": {"switches": ["switch.boiler"], "stage_kw": 7, "stages": 3},
+        "boiler": {"switches": ["switch.boiler"], "stages_kw": [8, 13]},
         "rooms": [room("Kid", 1), room("Bed", 2), room("Office", 3)], **extra})
 
 
@@ -59,7 +60,7 @@ def test_window_over_midnight():
 def test_mild_weather_all_rooms_heat_and_boiler_stays_off():
     result = run(DAY, kid=20, bed=20, office=20)
     assert [r["thermostat"]["want"] for r in result["rooms"]] == [22, 22, 22]
-    assert result["boiler"]["stages"] == 0
+    assert result["boiler"]["kw"] == 0
     assert not any(r["devices"][0]["want"] for r in result["rooms"])  # expensive tariff
 
 
@@ -81,8 +82,12 @@ def test_next_room_gets_heat_when_the_first_is_warm():
 
 
 def test_boiler_by_day_only_below_minimum():
-    assert run(DAY, out=-12, kid=20)["boiler"]["stages"] == 0
-    assert run(DAY, out=-12, kid=16)["boiler"]["stages"] == 2  # 29 - (10-6) - 8 = 17 kW free: two stages of 7
+    assert run(DAY, out=-12, kid=20)["boiler"]["kw"] == 0
+    assert run(DAY, out=-12, kid=16)["boiler"]["kw"] == 0  # night only, unless allowed
+    s = settings()
+    s["boiler"]["by_day"] = True
+    assert run(DAY, s, out=-12, kid=20)["boiler"]["kw"] == 0
+    assert run(DAY, s, out=-12, kid=16)["boiler"]["kw"] == 13  # 29 - (10-6) - 8 = 17 kW free
 
 
 def test_grid_limit_cuts_less_important_rooms_first():
@@ -103,7 +108,7 @@ def test_missing_meter_is_not_zero():
     states = world(NIGHT, kid=15, out=-12)
     states["sensor.grid"]["state"] = "unavailable"
     result = plan(settings(), states, NIGHT, Memory())
-    assert result["boiler"]["stages"] == 0 and not by_name(result)["Kid"]["devices"][0]["want"]
+    assert result["boiler"]["kw"] == 0 and not by_name(result)["Kid"]["devices"][0]["want"]
 
 
 def test_phase_limit_blocks_only_the_loaded_phase():
@@ -123,7 +128,7 @@ def test_phase_limit_blocks_only_the_loaded_phase():
 def test_outage(soc, want):
     result = run(NIGHT, up="off", soc=soc, out=-12, kid=15)
     assert result["heat_pump"]["want"] == want
-    assert result["boiler"]["stages"] == 0 and not any(d["want"] for r in result["rooms"] for d in r["devices"])
+    assert result["boiler"]["kw"] == 0 and not any(d["want"] for r in result["rooms"] for d in r["devices"])
 
 
 def test_room_without_fresh_temperature_is_left_alone():
@@ -213,9 +218,9 @@ def test_heater_only_below_outdoor_temperature():
 
 
 def test_boiler_helps_on_cold_nights():
-    assert run(NIGHT, out=4, kid=20)["boiler"]["stages"] == 1
-    assert run(NIGHT, out=7, kid=20)["boiler"]["stages"] == 0
-    assert run(DAY, out=4, kid=20)["boiler"]["stages"] == 0
+    assert run(NIGHT, out=4, kid=20)["boiler"]["kw"] == 8
+    assert run(NIGHT, out=7, kid=20)["boiler"]["kw"] == 0
+    assert run(DAY, out=4, kid=20)["boiler"]["kw"] == 0
 
 
 def test_unreachable_device_reserves_no_power():
@@ -293,6 +298,121 @@ def test_own_climate_history(tmp_path):
 def test_cooling_is_not_heating():
     mode = lambda state: is_on({"climate.ac": {"state": state, "attributes": {}}}, "climate.ac")  # noqa: E731
     assert mode("heat") and not mode("cool") and not mode("dry") and mode("unavailable") is None
+
+
+# --- Outage, battery, presence
+
+def house(**extra):
+    """Kid is a primary room with a heater kept to the last; Office may be empty."""
+    s = settings(rooms=[
+        room("Kid", 1, primary=True, devices=[{"entity": "switch.kid", "kw": 0.4, "keep": True}]), room("Bed", 2),
+        room("Office", 3, presence=True, occupied=False, devices=[{"entity": "switch.office", "kind": "floor", "kw": 1}])], **extra)
+    s["battery"].update(power="sensor.bat", load="sensor.load", capacity_kwh=50, reserve=10)
+    s["outage"].update(schedule="calendar.out", returns="sensor.returns", next="sensor.next", emergency="binary_sensor.emergency")
+    return s
+
+
+def cut(soc, hours, memory=None, now=NIGHT, scheduled="on", emergency="off", **temps):
+    states = world(now, up="off", soc=soc, **temps)
+    states["sensor.load"] = {"state": "8000", "attributes": {}}  # 6 of them the heat pump
+    states["sensor.returns"] = {"state": (now + timedelta(hours=hours)).isoformat()}
+    states["calendar.out"], states["binary_sensor.emergency"] = {"state": scheduled}, {"state": emergency}
+    return plan(house(), states, now, memory or Memory())
+
+
+def test_heating_is_cut_step_by_step_as_the_battery_must_last_longer():
+    # 40 kWh above the reserve, 2 kW base, 0.4 kW kept heater, pump 5 / 3 / 2.1 / 0 kW
+    assert [cut(90, h)["power"]["level"] for h in (4, 6, 7.5, 12)] == [0, 1, 2, 3]
+    assert [cut(90, h)["heat_pump"]["want"] for h in (4, 6, 7.5, 12)] == ["on", "eco", "eco", "off"]
+    assert [cut(s, 4)["power"]["level"] for s in (90, 60, 55, 20)] == [0, 1, 2, 3]
+
+
+def test_cut_eases_only_with_a_clear_reserve():
+    memory = Memory()
+    assert cut(90, 6, memory)["power"]["level"] == 1
+    assert cut(90, 4.5, memory)["power"]["level"] == 1  # would fit, but barely
+    assert cut(90, 3, memory)["power"]["level"] == 0
+
+
+def test_kept_heater_runs_to_the_last_and_the_rest_is_off():
+    rooms = by_name(cut(40, 12, kid=20, bed=20, office=15))
+    assert rooms["Kid"]["devices"][0]["want"] and not rooms["Bed"]["devices"][0]["want"]
+    assert not rooms["Office"]["devices"][0]["want"]
+    assert not by_name(cut(10, 12, kid=20))["Kid"]["devices"][0]["want"]
+
+
+def test_schedule_is_not_trusted_in_emergency_or_off_schedule():
+    assert cut(90, 1)["power"]["returns"]
+    for result in (cut(90, 1, emergency="on"), cut(90, 1, scheduled="off"), cut(90, -1)):
+        assert result["power"]["returns"] is None and result["power"]["need_h"] == 8
+
+
+def charge(soc, battery, now=NIGHT, s=None, memory=None, off=(), **kw):
+    states = world(now, soc=soc, **kw)
+    states["sensor.bat"] = {"state": str(battery), "attributes": {}}
+    for name in off:
+        states[f"switch.{name}"]["state"] = "unavailable"
+    return plan(s or house(), states, now, memory or Memory())
+
+
+def test_boiler_helps_while_the_battery_charges():
+    result = charge(50, 6000, out=8, kid=20, bed=20, office=20)
+    assert result["boiler"]["kw"] == 13 and result["heat_pump"]["want"] == "eco"
+    assert not by_name(result)["Bed"]["devices"][0]["want"]
+    assert charge(50, 6000, out=8, kid=20, grid=20000)["boiler"]["kw"] == 0  # 29 - 14 - 8 = 7 kW free
+    assert charge(50, 6000, now=DAY, out=8, kid=20)["boiler"]["kw"] == 0
+
+
+def test_empty_room_is_warmed_only_on_a_good_night():
+    good = charge(98, 0, out=8, office=19)
+    assert good["good_night"] and by_name(good)["Office"]["goal"] == 22 and by_name(good)["Office"]["devices"][0]["want"]
+    for other in (charge(98, 0, out=8, kid=20, office=19), charge(50, 6000, out=8, office=19), charge(98, 0, now=DAY, out=8, office=19)):
+        office = by_name(other)["Office"]
+        assert office["goal"] == 18 and not office["devices"][0]["want"]
+
+
+def test_devices_come_on_one_at_a_time():
+    s = settings(ramp_min=5)
+    memory, on = Memory(), []
+    for minute in range(0, 16, 5):
+        rooms = run(NIGHT + timedelta(minutes=minute), s, memory, kid=20, bed=20, office=20)["rooms"]
+        on.append(sum(r["devices"][0]["want"] for r in rooms))
+    assert on == [1, 2, 3, 3]
+
+
+def test_return_of_the_grid_brings_back_what_was_shed():
+    s, memory = settings(ramp_min=5), Memory()
+    for minute, up in ((0, "on"), (1, "off")):
+        states = world(NIGHT + timedelta(minutes=minute), up=up, bed=20)
+        states["switch.bed"]["state"] = "on"
+        plan(s, states, NIGHT + timedelta(minutes=minute), memory)
+    assert memory.shed == {"switch.bed"}
+    back = by_name(run(NIGHT + timedelta(minutes=60), s, memory, bed=20))["Bed"]["devices"][0]
+    assert back["want"] and "вернули" in back["reason"] and not memory.shed
+
+
+def test_banya_pulses():
+    s = settings(banya={"pump": "switch.banya"})
+    wants = lambda **kw: [run(NIGHT + timedelta(minutes=m), s, **kw)["banya"]["want"] for m in range(20)]  # noqa: E731
+    assert sum(wants(out=-5)) == 5 and sum(wants(out=0)) == 0
+    s["banya"]["occupied"] = True
+    assert sum(wants(out=0)) == 5
+
+
+def test_patch_changes_only_what_it_names(tmp_path):
+    path, options = tmp_path / "settings.json", tmp_path / "options.json"
+    store = Store(path)
+    store.save({"grid": {"limit_kw": 36}, "rooms": [{"name": "Kid", "target": 23, "devices": [{"entity": "switch.a", "kw": 0.4}]}]})
+    patch = {"patch": True, "battery": {"capacity_kwh": 40},
+             "rooms": [{"name": "Kid", "primary": True, "devices": [{"entity": "switch.a", "keep": True}]}, {"name": "Gone"}]}
+    options.write_text(json.dumps({"import_settings": json.dumps(patch)}))
+    s = Store(path, options).settings
+    kid = s["rooms"][0]
+    assert (s["grid"]["limit_kw"], s["battery"]["capacity_kwh"], kid["target"], kid["primary"]) == (36, 40, 23, True)
+    assert kid["devices"][0]["keep"] and kid["devices"][0]["kw"] == 0.4 and len(s["rooms"]) == 1
+    s["battery"]["capacity_kwh"] = 41
+    store.save(s)
+    assert Store(path, options).settings["battery"]["capacity_kwh"] == 41  # applied once
 
 
 def test_empty_settings_work():
