@@ -1,5 +1,5 @@
 name: HeatAI
-version: "0.8.0"
+version: "0.8.1"
 slug: heating
 description: Runs heating by room priority, tariff, grid power limit and battery during outages
 url: https://github.com/denveronly/batteryai/tree/main/heating

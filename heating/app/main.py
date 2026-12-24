@@ -21,7 +21,7 @@ import history
 from config import Invalid, Store
 from control import Controller, Target
 from learn import Learner
-from engine import Memory, decisions, plan
+from engine import Memory, decisions, plan, watch_values
 from ha import HAError, HomeAssistant
 
 _LOGGER = logging.getLogger("heating")
@@ -110,6 +110,11 @@ class App:
             self.controller = Controller(json.loads(self.control_path.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             self.controller = Controller()
+        self.values_path = DATA / "values.json"
+        try:
+            self.memory.values = json.loads(self.values_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
         self.learn_path = DATA / "learn.json"
         try:
             self.learner = Learner(json.loads(self.learn_path.read_text(encoding="utf-8")))
@@ -133,6 +138,8 @@ class App:
                 if self.zone is None:
                     self.zone = ZoneInfo(await self.ha.time_zone())
                 self.states = await self.ha.states()
+                if watch_values(self.store.settings, self.states, datetime.now(self.zone), self.memory.values):
+                    self.save(self.values_path, self.memory.values)
                 self.result = plan(self.learner.applied(self.store.settings), self.states, datetime.now(self.zone), self.memory)
                 self.log.record(int(time.time()), decisions(self.result))
                 if self.learner.observe(self.store.settings, self.states, time.time(), self.result["grid"]):
@@ -309,7 +316,7 @@ class App:
             self.store.save(await request.json())
         except (Invalid, json.JSONDecodeError) as err:
             return web.json_response({"error": str(err)}, status=400)
-        self.memory = Memory()
+        self.memory = Memory(values=self.memory.values)
         self.histories.clear()
         await self.update()
         return web.json_response({"settings": self.store.settings})

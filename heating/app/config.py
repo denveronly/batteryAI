@@ -286,7 +286,7 @@ def patched(settings: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     out = _merge(settings, {k: v for k, v in patch.items() if k not in ("rooms", "views")})
     if isinstance(patch.get("views"), list):  # screens by title
         named = {v.get("title"): v for v in patch["views"] if isinstance(v, dict)}
-        out["views"] = [named.pop(v["title"], v) for v in out["views"]] + list(named.values())
+        out["views"] = [{**v, **named.pop(v["title"], {})} for v in out["views"]] + list(named.values())
     for change in patch.get("rooms") or []:
         room = next((r for r in out["rooms"] if r["name"] == change.get("name")), None)
         if room is None:

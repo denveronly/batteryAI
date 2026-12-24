@@ -13,6 +13,7 @@ from typing import Any
 
 States = dict[str, dict[str, Any]]
 KIND_ORDER = {"water_floor": 0, "ac": 1, "floor": 2, "heater": 3}
+QUIET_H, FROZEN_H = 6, 24  # h a room sensor may show the same value: then a note, then it is not used
 WATER_BACK = 5.0  # the tank is heated again when it is this much below the goal
 FLOOR_OVER = 1.0  # floors store heat at night until the room is this much above its goal
 LIFT_MAX = 2.0  # how far above the goal a thermostat standing in another room may be raised
@@ -34,6 +35,7 @@ class Memory:
     grid: str = "unknown"
     grid_ts: float = 0.0
     boiler_ts: float = 0.0
+    values: dict[str, list[float]] = field(default_factory=dict)  # room sensors: [value, since]
     water: str = ""  # why the hot water is being heated now
     returns: float | None = None  # the planned end of this outage, kept when the schedule moves on
     level: int = 0  # how far heating is cut in this outage
@@ -98,12 +100,29 @@ def _age_minutes(item: dict[str, Any], now: datetime) -> float:
     return (now - datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))).total_seconds() / 60
 
 
-def room_temperature(room: dict[str, Any], states: States, now: datetime, max_age: float) -> tuple[float | None, str]:
+def watch_values(settings: dict[str, Any], states: States, now: datetime, known: dict[str, list[float]]) -> bool:
+    """Remembers since when each room sensor shows the same value. Home Assistant's own times also move when
+    a silent sensor only comes back with its old value."""
+    changed = False
+    for entity in {e for r in settings["rooms"] for e in r["sensors"]}:
+        value = number(states, entity)
+        if value is not None and (entity not in known or known[entity][0] != value):
+            known[entity] = [value, now.timestamp() if entity in known else now.timestamp() - _age_minutes({"last_updated": states[entity].get("last_changed")}, now) * 60]
+            changed = True
+    return changed
+
+
+def room_temperature(room: dict[str, Any], states: States, now: datetime, max_age: float,
+                     known: dict[str, list[float]] | None = None) -> tuple[float | None, str]:
     """Median of the fresh sensors; the thermostat's own reading when there are none."""
-    values = [v for e in room["sensors"]
-              if (v := number(states, e)) is not None and -30 < v < 60 and _age_minutes(states[e], now) <= max_age]
-    if values:
-        return round(median(values), 1), ""
+    def same(entity: str) -> float:  # h with the same value
+        return (now.timestamp() - known[entity][1]) / 3600 if known and entity in known else 0.0
+
+    good = {e: v for e in room["sensors"] if (v := number(states, e)) is not None and -30 < v < 60
+            and _age_minutes(states[e], now) <= max_age and same(e) < FROZEN_H}
+    if good:
+        quiet = min(same(e) for e in good)
+        return round(median(good.values()), 1), f"показание не меняется {quiet:.0f} ч, проверьте датчик" if quiet >= QUIET_H else ""
     value = ((states.get(room["thermostat"]) or {}).get("attributes") or {}).get("current_temperature")
     if isinstance(value, (int, float)):
         return round(float(value), 1), "по термостату" if room["sensors"] else ""
@@ -197,7 +216,7 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
     # --- Rooms and their devices as they are
     rooms: list[dict[str, Any]] = []
     for item in settings["rooms"]:
-        temperature, note = room_temperature(item, states, now, settings["sensor_max_age_min"])
+        temperature, note = room_temperature(item, states, now, settings["sensor_max_age_min"], memory.values)
         if temperature is None:
             warnings.append(f"{item['name']}: {note}, комната не учитывается")
         devices = []

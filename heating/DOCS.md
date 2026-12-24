@@ -51,7 +51,7 @@ and are part of Home Assistant backups. Decision changes are kept for 30 days in
   "groups": [{"title": "Tank", "items": [{"entity": "sensor.tank", "name": "Tank"}]}]}]}
 ```
 
-`place` is `tab` or `home`. A patch replaces a screen with the same title and keeps the others.
+`place` is `tab` or `home`. A patch changes the named keys of a screen with the same title and keeps the rest.
 
 ## Learning the power of devices
 

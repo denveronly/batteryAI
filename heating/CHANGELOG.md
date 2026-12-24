@@ -1,3 +1,6 @@
+## 0.8.1
+- A room sensor that has shown the same value for 6 hours is marked, after 24 hours it is not used
+
 ## 0.8.0
 - Hot water: the tank's electric element by time (night, evening top-up, sun), with its own screen and settings.
   Only shown until "ТЭНом управляет HeatAI" is turned on. Overheat and leak protection stays in other automations

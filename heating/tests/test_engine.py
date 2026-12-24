@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1] / "app"))
 import history  # noqa: E402
 from config import Invalid, Store, validate  # noqa: E402
-from engine import Memory, in_window, is_on, plan  # noqa: E402
+from engine import Memory, in_window, is_on, plan, watch_values  # noqa: E402
 
 TZ = timezone(timedelta(hours=2))
 NIGHT, DAY = datetime(2026, 1, 15, 1, 0, tzinfo=TZ), datetime(2026, 1, 15, 14, 0, tzinfo=TZ)
@@ -436,3 +436,20 @@ def test_view_history_tells_runs_from_curves():
     rows = {"switch.ten": [row(0, "off"), row(3600, "on"), row(7200, "off")], "sensor.tank": [row(0, "50"), row(3600, "55")]}
     assert history.view({"entity": "switch.ten"}, rows, 0, 86400) == {"runs": [[3600, 7200]]}
     assert history.view({"entity": "sensor.tank"}, rows, 0, 86400)["points"][0][1] == 50
+
+
+def test_a_silent_sensor_is_marked_and_later_not_used():
+    memory, states = Memory(), world(NIGHT, kid=23.4)
+    states["climate.kid"]["attributes"]["current_temperature"] = 20
+    def look(hours):
+        now = NIGHT + timedelta(hours=hours)
+        for item in states.values():  # it reconnects with the old value: Home Assistant calls that an update
+            item["last_updated"] = item["last_changed"] = now.isoformat()
+        watch_values(settings(), states, now, memory.values)
+        kid = next(r for r in plan(settings(), states, now, memory)["rooms"] if r["name"] == "Kid")
+        return kid["temperature"], kid["note"]
+    assert look(0) == (23.4, "") and look(5) == (23.4, "")
+    assert look(8)[0] == 23.4 and "не меняется 8 ч" in look(8)[1]
+    assert look(25) == (20.0, "по термостату")
+    states["sensor.kid"]["state"] = "23.1"
+    assert look(26) == (23.1, "")
