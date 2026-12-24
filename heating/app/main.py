@@ -22,11 +22,11 @@ from ha import HAError, HomeAssistant
 
 _LOGGER = logging.getLogger("heating")
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
-SEED = Path(os.environ.get("CONFIG_DIR", "/config")) / "heating-settings.json"
 STATIC = Path(__file__).parent / "static"
 INGRESS = {"172.30.32.2"}  # the Supervisor's ingress proxy; nothing else may open the panel
 INTERVAL = 60
 KEEP_DAYS = 30
+SAMPLE = 300
 
 
 class Log:
@@ -37,7 +37,10 @@ class Log:
         self.db = sqlite3.connect(path)
         self.db.execute("CREATE TABLE IF NOT EXISTS log (ts INTEGER, what TEXT, decision TEXT, reason TEXT)")
         self.db.execute("CREATE INDEX IF NOT EXISTS log_ts ON log (ts)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS temps (ts INTEGER, room TEXT, value REAL)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS temps_ts ON temps (ts)")
         self.last: dict[str, str] = {}
+        self.sampled = 0
 
     def record(self, ts: int, items: dict[str, tuple[str, str]]) -> None:
         rows = [(ts, what, decision, reason) for what, (decision, reason) in items.items()
@@ -47,6 +50,21 @@ class Log:
             self.db.executemany("INSERT INTO log VALUES (?, ?, ?, ?)", rows)
             self.db.execute("DELETE FROM log WHERE ts < ?", (ts - KEEP_DAYS * 86400,))
 
+    def sample(self, ts: int, rooms: list[dict[str, Any]]) -> None:
+        if ts - self.sampled < SAMPLE:
+            return
+        self.sampled = ts
+        with self.db:
+            self.db.executemany("INSERT INTO temps VALUES (?, ?, ?)",
+                                [(ts, r["name"], r["temperature"]) for r in rooms if r["temperature"] is not None])
+            self.db.execute("DELETE FROM temps WHERE ts < ?", (ts - KEEP_DAYS * 86400,))
+
+    def temperatures(self, since: int) -> dict[str, list[list[float]]]:
+        out: dict[str, list[list[float]]] = {}
+        for ts, room, value in self.db.execute("SELECT ts, room, value FROM temps WHERE ts >= ? ORDER BY ts", (since,)):
+            out.setdefault(room, []).append([ts, value])
+        return out
+
     def recent(self, limit: int = 200) -> list[dict[str, Any]]:
         rows = self.db.execute("SELECT ts, what, decision, reason FROM log ORDER BY ts DESC, rowid DESC LIMIT ?", (limit,))
         return [dict(zip(("ts", "what", "decision", "reason"), row)) for row in rows]
@@ -54,7 +72,7 @@ class Log:
 
 class App:
     def __init__(self) -> None:
-        self.store = Store(DATA / "settings.json", SEED)
+        self.store = Store(DATA / "settings.json", DATA / "options.json")
         self.log = Log(DATA / "heating.db")
         self.memory = Memory()
         self.ha: HomeAssistant | None = None
@@ -72,6 +90,7 @@ class App:
                 self.states = await self.ha.states()
                 self.result = plan(self.store.settings, self.states, datetime.now(self.zone), self.memory)
                 self.log.record(int(time.time()), decisions(self.result))
+                self.log.sample(int(time.time()), self.result["rooms"])
                 self.error = None
             except HAError as err:
                 self.error = str(err)
@@ -96,6 +115,7 @@ class App:
         return web.json_response({
             "version": os.environ.get("HEATING_VERSION", "dev"), "error": self.error or self.store.error,
             "plan": self.result, "log": self.log.recent(),
+            "history": self.log.temperatures(int(time.time()) - 86400),
         })
 
     async def get_settings(self, _: web.Request) -> web.Response:

@@ -1,3 +1,4 @@
+import json
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -224,11 +225,14 @@ def test_unreachable_device_reserves_no_power():
 
 
 def test_seed_file_is_imported_once(tmp_path):
-    seed, path = tmp_path / "seed.json", tmp_path / "data" / "settings.json"
-    seed.write_text('{"rooms": [{"name": "Kid"}]}')
-    assert Store(path, seed).settings["rooms"][0]["name"] == "Kid"
-    seed.write_text('{"rooms": []}')
-    assert len(Store(path, seed).settings["rooms"]) == 1
+    options, path = tmp_path / "options.json", tmp_path / "data" / "settings.json"
+    path.parent.mkdir()
+    path.write_text("{}")  # saved once by an earlier version, no rooms yet
+    fill = lambda name: options.write_text(json.dumps({"import_settings": json.dumps({"rooms": [{"name": name}]})}))  # noqa: E731
+    fill("Kid")
+    assert Store(path, options).settings["rooms"][0]["name"] == "Kid"
+    fill("Other")
+    assert [r["name"] for r in Store(path, options).settings["rooms"]] == ["Kid"]
 
 
 def test_only_a_lasting_lag_means_shortage():

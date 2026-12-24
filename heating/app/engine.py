@@ -164,7 +164,7 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
             demand = temperature < (goal if was else goal - settings["hysteresis"])
         memory.demand[name] = demand
         rooms.append({
-            "name": name, "priority": item["priority"], "temperature": temperature, "note": note,
+            "name": name, "floor": item["floor"], "priority": item["priority"], "temperature": temperature, "note": note,
             "goal": goal, "minimum": item["minimum"], "demand": demand,
             "critical": temperature is not None and temperature < item["minimum"],
             "thermostat": None, "devices": [], "_item": item,

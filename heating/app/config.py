@@ -36,7 +36,7 @@ DEFAULTS: dict[str, Any] = {
 }
 
 ROOM: dict[str, Any] = {
-    "name": "", "priority": 1, "target": 21.0, "minimum": 18.0, "night_boost": 0.0,
+    "name": "", "floor": "", "priority": 1, "target": 21.0, "minimum": 18.0, "night_boost": 0.0,
     "sensors": [], "thermostat": "", "devices": [],
 }
 DEVICE: dict[str, Any] = {
@@ -132,6 +132,7 @@ def validate(raw: Any) -> dict[str, Any]:
         if name in names:
             raise Invalid(f"Комната «{name}» указана дважды")
         names.add(name)
+        room["floor"] = str(room["floor"] or "").strip()[:40]
         room["priority"] = int(_number(room["priority"], f"{name}: приоритет", 1, 99))
         room["target"] = _number(room["target"], f"{name}: цель", 5, 35)
         room["minimum"] = _number(room["minimum"], f"{name}: минимум", 5, 35)
@@ -172,20 +173,22 @@ def validate(raw: Any) -> dict[str, Any]:
 
 
 class Store:
-    def __init__(self, path: Path, seed: Path | None = None) -> None:
+    def __init__(self, path: Path, options: Path | None = None) -> None:
         self.path = path
         self.error: str | None = None
         self.settings = validate({})
-        if seed and seed.exists() and not path.exists():
-            try:
-                self.save(json.loads(seed.read_text(encoding="utf-8")))
-            except (OSError, ValueError) as err:
-                self.error = f"Файл {seed.name} не загружен: {err}"
-        elif path.exists():
+        if path.exists():
             try:
                 self.settings = validate(json.loads(path.read_text(encoding="utf-8")))
             except (OSError, ValueError) as err:
                 self.error = f"Настройки не прочитаны, взяты пустые: {err}"
+        if not self.error and not self.settings["rooms"] and options and options.exists():
+            try:
+                text = str(json.loads(options.read_text(encoding="utf-8")).get("import_settings") or "").strip()
+                if text:
+                    self.save(json.loads(text))
+            except (OSError, ValueError) as err:
+                self.error = f"import_settings из конфигурации аддона не загружены: {err}"
 
     def save(self, raw: Any) -> dict[str, Any]:
         settings = validate(raw)

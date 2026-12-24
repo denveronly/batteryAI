@@ -4,22 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Отопление</title>
-<link rel="stylesheet" href="static/style.css">
+<link rel="stylesheet" href="static/style.css?v=020">
 </head>
 <body>
 <header>
   <h1>Отопление</h1>
-  <span class="badge">только наблюдение</span>
-  <nav><button data-tab="plan" class="on">План</button><button data-tab="log">Журнал</button><button data-tab="settings">Настройки</button></nav>
+  <span class="badge" title="Аддон показывает, что он сделал бы, и ничего не включает">только наблюдение</span>
+  <nav><button data-tab="home" class="on">Дом</button><button data-tab="log">Журнал</button><button data-tab="settings">Настройки</button></nav>
 </header>
-<p class="hint">Аддон показывает, что он сделал бы, и ничего не включает.</p>
-<div id="error" class="error" hidden></div>
+<div id="error" class="error" role="alert" hidden></div>
 <main>
-  <section id="plan"></section>
+  <section id="home"></section>
   <section id="log" hidden></section>
   <section id="settings" hidden></section>
 </main>
+<dialog id="room"></dialog>
 <datalist id="entities"></datalist>
-<script src="static/app.js"></script>
+<script src="static/app.js?v=020"></script>
 </body>
 </html>

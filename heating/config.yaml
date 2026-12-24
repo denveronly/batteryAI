@@ -1,5 +1,5 @@
 name: Heating
-version: "0.1.1"
+version: "0.2.0"
 slug: heating
 description: Plans heating by room priority, day/night tariff and grid power limit (watch-only for now)
 url: https://github.com/denveronly/batteryai/tree/main/heating
@@ -15,9 +15,9 @@ ingress_port: 8099
 panel_icon: mdi:radiator
 panel_title: Отопление
 panel_admin: true
-# Only for importing heating-settings.json on the first start.
-map:
-  - addon_config:ro
-# All settings are edited in the panel and stored in /data/settings.json.
-options: {}
-schema: {}
+# All settings are edited in the panel and stored in /data/settings.json. import_settings can hold a
+# settings file (JSON) to start from; it is used only while the panel has no rooms.
+options:
+  import_settings: ""
+schema:
+  import_settings: str?
