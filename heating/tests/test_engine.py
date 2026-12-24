@@ -308,7 +308,7 @@ def house(**extra):
         room("Kid", 1, primary=True, devices=[{"entity": "switch.kid", "kw": 0.4, "keep": True}]), room("Bed", 2),
         room("Office", 3, presence=True, occupied=False, devices=[{"entity": "switch.office", "kind": "floor", "kw": 1}])], **extra)
     s["battery"].update(power="sensor.bat", load="sensor.load", capacity_kwh=50, reserve=10)
-    s["outage"].update(schedule="calendar.out", returns="sensor.returns", next="sensor.next", emergency="binary_sensor.emergency")
+    s["outage"].update(schedule="calendar.out", returns="sensor.returns", next="sensor.next", emergency="binary_sensor.emergency", late_hours=0)
     return s
 
 

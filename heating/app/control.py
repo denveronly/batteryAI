@@ -77,11 +77,18 @@ def targets(settings: dict[str, Any], plan: dict[str, Any], states: States, kept
 
     boiler, wish = settings["boiler"], plan["boiler"]
     if rules["boiler"] and wish:
+        running = any((states.get(e) or {}).get("state") == "on" for e in boiler["switches"])
+        choosing = bool(wish["kw"]) and (not running or kept.get("boiler_stages") != wish["stages"])
+        ready = True
+        # Stages are chosen first and the relay follows. While it heats, the boiler may click its
+        # stages itself, so they are left alone until the plan asks for another set.
         for number, entity in enumerate(boiler["stage_switches"], 1):
-            # Stages are chosen first and only while they are needed; the relay follows.
-            if wish["kw"]:
+            if choosing:
                 out.append(_switch(f"Котёл, ступень {number}", entity, number in wish["stages"], states, wish["reason"]))
-        ready = not wish["kw"] or all(t.done for t in out if t.entity in boiler["stage_switches"])
+                ready = ready and bool(out[-1].done)
+        if choosing and ready:
+            kept["boiler_stages"] = wish["stages"]
+        ready = ready or running
         for entity in boiler["switches"]:
             if ready:
                 out.append(_switch("Котёл", entity, bool(wish["kw"]), states, wish["reason"]))
@@ -171,6 +178,8 @@ class Controller:
                 started.append(key)
             if target.done and target.wish == "выключить" and key in started and key != "banya":
                 started.remove(key)
+            if entity in settings["boiler"]["stage_switches"] and order and order["ok"] and not target.done:
+                order = orders.pop(entity, None) and None  # the boiler's own click, not a person
             if order and order["wish"] == target.wish:
                 if target.done:
                     if not order["ok"]:

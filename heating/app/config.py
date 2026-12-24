@@ -38,6 +38,7 @@ DEFAULTS: dict[str, Any] = {
         "schedule": "",              # on = the schedule has an outage now
         "returns": "", "next": "",   # when the grid returns, when the next outage starts
         "emergency": "",             # on = the schedule does not hold
+        "late_hours": 0.5,           # the grid often returns later than the schedule says
         "unknown_hours": 8.0,        # to last this long when the return time is unknown
     },
     # A bathhouse heated by a pump that takes heat from the heating circuit in short pulses.
@@ -162,6 +163,7 @@ def validate(raw: Any) -> dict[str, Any]:
     for key in ("schedule", "returns", "next", "emergency"):
         outage[key] = _entity(outage[key], "Отключения")
     outage["unknown_hours"] = _number(outage["unknown_hours"], "Часов без графика", 0.5, 72)
+    outage["late_hours"] = _number(outage["late_hours"], "Запас на опоздание", 0, 12)
     banya["pump"] = _entity(banya["pump"], "Насос бани")
     banya["below"] = _number(banya["below"], "Мороз для бани", -40, 20)
     banya["on_min"] = int(_number(banya["on_min"], "Импульс бани", 1, 60))

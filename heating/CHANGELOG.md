@@ -1,3 +1,6 @@
+## 0.5.1
+- A margin for a late return of the grid; boiler stages that click by themselves are not taken for a manual change
+
 ## 0.5.0
 - HeatAI can control the heating. Off by default; the switch is at the top of the panel
 - Every command is logged with its reason, checked a minute later, and repeated at most three times

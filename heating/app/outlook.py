@@ -52,7 +52,7 @@ def outlook(settings: dict[str, Any], states: States, now: datetime, memory: Mem
     following = moment(states, rules["next"], now) if not outage and not emergency else None
     if following and following <= now:
         following = None
-    need = (returns - now).total_seconds() / 3600 if returns else rules["unknown_hours"]
+    need = (returns - now).total_seconds() / 3600 + rules["late_hours"] if returns else rules["unknown_hours"]
 
     level = 0
     if outage:

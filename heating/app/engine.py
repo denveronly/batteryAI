@@ -412,7 +412,7 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
                 why = "не его часы" if device["window"] else "дневной тариф, минимум есть"
             elif device["outdoor_max"] is not None and (outdoor is None or outdoor > device["outdoor_max"]):
                 why = f"на улице теплее {device['outdoor_max']:g}°"
-            elif charging and not device["keep"]:
+            elif charging and not device["keep"] and kind != "ac":  # air conditioners are not behind the inverter
                 why = "сначала заряжаем батарею"
             elif extra and not primary_warm:
                 why = "сначала " + ", ".join(r["name"] for r in primary if r["demand"])

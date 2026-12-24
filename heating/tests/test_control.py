@@ -182,5 +182,17 @@ def test_heat_pump_does_not_count_on_a_boiler_that_is_not_controlled():
     assert h.state("select.hp") == "Boost" and h.state("switch.boiler") == "off"
 
 
+def test_boiler_may_click_its_stages_itself():
+    h = House(kid=20, bed=20, out=2, grid=9000)
+    h.minute(4)
+    assert h.state("switch.boiler") == "on" and h.state("switch.stage1") == "on"
+    before = len(h.sent)
+    for i in range(10):
+        h.set("switch.stage1", "off" if i % 2 else "on")
+        h.minute()
+    assert not [s for s in h.sent[before:] if "stage" in s[0]]
+    assert not [e for e in h.events if "Котёл" in e["what"] and e["result"] == "изменено не HeatAI"]
+
+
 def test_control_is_off_by_default():
     assert validate({})["control"]["enabled"] is False
