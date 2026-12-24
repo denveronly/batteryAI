@@ -24,7 +24,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "outdoor": [],               # entity ids; the median is used
     "frost_below": -5.0,         # the heat pump alone is not enough below this
-    "heat_pump": {"switch": "", "power": "", "max_kw": 8.0, "outlet": "", "setpoint": "", "lag": 7.0},
+    "heat_pump": {"switch": "", "power": "", "max_kw": 8.0, "outlet": "", "setpoint": "", "lag": 7.0, "lag_min": 60},
     "boiler": {"switches": [], "power": "", "stage_kw": 7.0, "stages": 3, "night_below": 5.0},
     "rooms_at_once": 2,          # rooms heated together while the heat pump is short of capacity
     "hysteresis": 0.4,
@@ -108,6 +108,7 @@ def validate(raw: Any) -> dict[str, Any]:
         hp[key] = _entity(hp[key], "Тепловой насос")
     hp["max_kw"] = _number(hp["max_kw"], "Мощность насоса", 0, 100)
     hp["lag"] = _number(hp["lag"], "Отставание подачи", 1, 40)
+    hp["lag_min"] = _number(hp["lag_min"], "Время отставания подачи", 0, 1440)
     boiler["switches"] = _entities(boiler["switches"], "Котёл")
     boiler["power"] = _entity(boiler["power"], "Котёл")
     boiler["stage_kw"] = _number(boiler["stage_kw"], "Ступень котла", 0.1, 50)

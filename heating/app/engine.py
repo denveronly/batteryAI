@@ -24,6 +24,7 @@ class Memory:
     on: dict[str, bool] = field(default_factory=dict)
     changed: dict[str, float] = field(default_factory=dict)
     short: bool = False
+    lag_since: float | None = None
 
 
 def number(states: States, entity: str) -> float | None:
@@ -177,14 +178,20 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
     hp_on = is_on(states, hp["switch"]) if hp["switch"] else None
     edge = 1.0 if memory.short else 0.0
     frost = outdoor is not None and outdoor < settings["frost_below"] + edge
-    lagging = bool(hp_on and outlet is not None and setpoint is not None
+    behind = bool(hp_on and outlet is not None and setpoint is not None
                    and setpoint - outlet > hp["lag"] - 2 * edge)
+    if not behind:
+        memory.lag_since = None
+    elif memory.lag_since is None:
+        memory.lag_since = ts
+    # The flow is always behind for a while after a start or a defrost: only a lasting lag counts.
+    lagging = behind and ts - memory.lag_since >= hp["lag_min"] * 60
     hp_dead = bool(hp["switch"]) and hp_on is None
     short = memory.short = frost or lagging or hp_dead
     if frost:
         short_why = f"на улице {outdoor:g}°, ниже {settings['frost_below']:g}°"
     elif lagging:
-        short_why = f"подача {outlet:g}° при уставке {setpoint:g}°"
+        short_why = f"подача {outlet:g}° при уставке {setpoint:g}° дольше {hp['lag_min']:g} мин"
     else:
         short_why = "нет связи с тепловым насосом" if hp_dead else ""
 
@@ -305,7 +312,8 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
             demand, night_floor = room["demand"], False
             if temperature is not None:
                 if device["on_below"] is not None:
-                    demand = temperature < device["off_above"] if before else temperature <= device["on_below"]
+                    demand = temperature < device["off_above"] if (before if before is not None else device["running"]) \
+                        else temperature <= device["on_below"]
                 elif kind == "floor":
                     demand = night_floor = temperature < room["goal"] + FLOOR_OVER
             allowed = in_window(device["window"], now) if device["window"] else night
@@ -317,9 +325,11 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
                 # Heated by the heat pump: any tariff, but it takes its turn like the thermostats.
                 if pump and pump["want"] == "off":
                     why = "тепловой насос выключен"
-                elif short and zone and zone not in served:
+                elif not demand and not room["critical"]:
+                    pass
+                elif short and zone and zone not in served and waiting:
                     why = "ждёт очереди"
-                elif demand or room["critical"]:
+                else:
                     want, why = True, "греет тепловой насос"
             elif outage or grid == "unknown":
                 why = "нет света" if outage else "неизвестно, есть ли сеть"

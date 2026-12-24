@@ -231,5 +231,24 @@ def test_seed_file_is_imported_once(tmp_path):
     assert len(Store(path, seed).settings["rooms"]) == 1
 
 
+def test_only_a_lasting_lag_means_shortage():
+    s, memory = settings(), Memory()
+    def short(minutes, outlet):
+        now = DAY + timedelta(minutes=minutes)
+        states = world(now, kid=20)
+        states["sensor.outlet"]["state"] = str(outlet)
+        return plan(s, states, now, memory)["short"]
+    assert not short(0, 38) and not short(59, 38) and short(61, 38)
+    assert not short(70, 51) and not short(75, 38)
+
+
+def test_running_water_floor_stays_on_between_its_thresholds():
+    s = one(kind="water_floor", kw=0, on_below=24, off_above=26)
+    states = world(DAY, kid=24.8)
+    assert not by_name(plan(s, states, DAY, Memory()))["Kid"]["devices"][0]["want"]
+    states["switch.kid"]["state"] = "on"
+    assert by_name(plan(s, states, DAY, Memory()))["Kid"]["devices"][0]["want"]
+
+
 def test_empty_settings_work():
     assert plan(validate({}), {}, NIGHT, Memory())["rooms"] == []
