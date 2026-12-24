@@ -94,3 +94,4 @@ nav { flex-wrap:wrap; } #tabs { display:contents; }
 .item { padding:8px 0; border-top:1px solid var(--border); min-width:0; } .item.on b { color:var(--heat); } .item.gone b { color:var(--muted); font-weight:400; }
 .item .top > span { min-width:0; overflow-wrap:anywhere; } .item .top b { text-align:right; }
 .day { position:relative; height:8px; border-radius:4px; background:var(--track); margin:6px 0 2px; overflow:hidden; } .day i { position:absolute; inset:0 auto 0 0; background:var(--heat); }
+.fields.times { margin:14px 0; }

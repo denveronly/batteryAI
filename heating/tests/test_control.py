@@ -322,5 +322,71 @@ def test_charging_gives_way_to_what_is_behind_the_inverter():
     assert night(15000, 35500).state("switch.kid") == "off"  # already over the limit
 
 
+def tank(now, temp, **kw):
+    h = House(now=now, kid=23, bed=23, office=23, out=8, soc=kw.pop("soc", 97), **kw)
+    h.settings["water"].update(ten="switch.ten", temp="sensor.tank", kw=1.8, max=65, pv="sensor.pv", inverter="sensor.inv")
+    h.settings["control"]["water"] = True
+    h.states["switch.ten"] = {"state": "off", "attributes": {}}
+    for entity, value in (("sensor.tank", temp), ("sensor.pv", 0), ("sensor.inv", 1000)):
+        h.states[entity] = {"state": str(value), "attributes": {}}
+    return h
+
+
+def test_hot_water_is_heated_at_night_to_the_goal():
+    h = tank(NIGHT, 50)
+    h.minute(3)
+    assert h.state("switch.ten") == "on"
+    h.set("sensor.tank", 64)
+    h.minute(3)
+    assert h.state("switch.ten") == "on"
+    h.set("sensor.tank", 65)
+    h.minute(3)
+    assert h.state("switch.ten") == "off"
+    h.set("sensor.tank", 61)
+    h.minute(3)
+    assert h.state("switch.ten") == "off" and h.sent.count(("switch.ten", "включить")) == 1
+
+
+def test_hot_water_waits_for_grid_sensor_inverter_and_limit():
+    for change in ({"binary_sensor.grid": "off"}, {"sensor.tank": "unavailable"}, {"sensor.inv": 5000}, {"sensor.grid": 35500}):
+        h = tank(NIGHT, 40)
+        for entity, state in change.items():
+            h.set(entity, state)
+        h.minute(5)
+        assert h.state("switch.ten") == "off", change
+    h = tank(NIGHT, 40)
+    h.minute(3)
+    h.set("binary_sensor.grid", "off")
+    h.minute(2)
+    assert h.state("switch.ten") == "off"
+
+
+def test_hot_water_by_day():
+    h = tank(DAY, 50)
+    h.minute(3)
+    assert h.state("switch.ten") == "off"  # no sun
+    h.set("sensor.pv", 6000)
+    h.minute(3)
+    assert h.state("switch.ten") == "on"
+    evening = DAY.replace(hour=19)
+    h = tank(evening, 42)
+    h.minute(2)
+    assert h.state("switch.ten") == "off"
+    h.set("sensor.tank", 37)
+    h.minute(2)
+    h.set("sensor.tank", 44)
+    h.minute(2)
+    assert h.state("switch.ten") == "on"
+    h.set("sensor.tank", 45)
+    h.minute(2)
+    assert h.state("switch.ten") == "off"
+
+
+def test_hot_water_is_only_shown_until_it_is_handed_over():
+    h = tank(NIGHT, 40)
+    h.settings["control"]["water"] = False
+    assert h.minute(5)["water"]["want"] and h.state("switch.ten") == "off"
+
+
 def test_control_is_off_by_default():
     assert validate({})["control"]["enabled"] is False

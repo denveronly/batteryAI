@@ -13,6 +13,7 @@ from typing import Any
 
 States = dict[str, dict[str, Any]]
 KIND_ORDER = {"water_floor": 0, "ac": 1, "floor": 2, "heater": 3}
+WATER_BACK = 5.0  # the tank is heated again when it is this much below the goal
 FLOOR_OVER = 1.0  # floors store heat at night until the room is this much above its goal
 LIFT_MAX = 2.0  # how far above the goal a thermostat standing in another room may be raised
 BOILER_SPARE = 1.5  # extra room needed for a larger boiler stage
@@ -33,6 +34,7 @@ class Memory:
     grid: str = "unknown"
     grid_ts: float = 0.0
     boiler_ts: float = 0.0
+    water: str = ""  # why the hot water is being heated now
     returns: float | None = None  # the planned end of this outage, kept when the schedule moves on
     level: int = 0  # how far heating is cut in this outage
     last_on: float = 0.0  # when the last electric device was allowed on
@@ -499,6 +501,8 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
         elif freezing or banya["occupied"]:
             bath.update(active=True, want=pulse, reason=f"{'мороз' if freezing else 'есть люди'}, импульсы: {rhythm}")
 
+    water = _water(settings, states, now, memory, power, budget, grid_on) if settings["water"]["ten"] else None
+
     for room in rooms:
         del room["_item"]
         for device in room["devices"]:
@@ -511,8 +515,56 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
         "limit_kw": budget.limit, "margin_kw": budget.margin,
         "phases": {p: None if v is None else round(v, 2) for p, v in budget.phases.items()},
         "phase_limit_kw": budget.phase_limit,
-        "heat_pump": pump, "boiler": backup, "banya": bath, "rooms": rooms, "warnings": warnings,
+        "heat_pump": pump, "boiler": backup, "banya": bath, "water": water, "rooms": rooms, "warnings": warnings,
     }
+
+
+def _water(settings: dict[str, Any], states: States, now: datetime, memory: Memory, power: dict[str, Any],
+           budget: Budget, grid_on: bool) -> dict[str, Any]:
+    """The element of the hot water tank: last in line for the power, after all the rooms."""
+    rules = settings["water"]
+    temperature, running = number(states, rules["temp"]), is_on(states, rules["ten"])
+    pv, load, soc = kilowatts(states, rules["pv"]), kilowatts(states, rules["inverter"]), power["soc"]
+    out = {"temperature": temperature, "running": running, "want": False, "goal": rules["max"], "reason": ""}
+    was, memory.water = memory.water, ""
+    going = bool(was and running)
+
+    def inside(key: str) -> bool:
+        return bool(rules[key]) and in_window(rules[key], now)
+
+    mode, goal, start = "", rules["max"], rules["max"] - WATER_BACK
+    if inside("night"):
+        mode = "ночной нагрев"
+    elif inside("sun") and pv is not None and pv >= rules["sun_kw"] * (0.7 if was == "греем от солнца" else 1) and soc is not None and soc >= rules["sun_soc"]:
+        mode = "греем от солнца"
+    elif inside("evening"):
+        mode, goal, start = "вечерний догрев", min(rules["evening_to"], rules["max"]), rules["evening_below"]
+    out["goal"] = goal
+    if temperature is None:
+        out["reason"] = "нет температуры бака, не греем"
+    elif temperature >= rules["max"]:
+        out["reason"] = f"бак нагрет до {rules['max']:g}°"
+    elif not grid_on:
+        out["reason"] = "нет света"
+    elif not mode:
+        out["reason"] = "не время"
+    elif not (temperature < goal if going else temperature <= start):
+        out["reason"] = f"{mode}: воды хватает, включим при {start:g}°"
+    elif power["late"]:
+        out["reason"] = "сначала заряжаем батарею, до отключения мало времени"
+    elif load is not None and load > rules["inverter_kw"] + (rules["kw"] if running else 0):
+        out["reason"] = f"инвертор загружен: {load:.1f} кВт"
+    else:
+        own = kilowatts(states, rules["power"])
+        # Until it is told apart, a running element is part of the house load already.
+        blocked = "" if running else budget.take(rules["kw"], "", False, inside=True, now_kw=own or 0.0)
+        out["reason"] = blocked or f"{mode} до {goal:g}°"
+        out["want"] = not blocked
+        if running and budget.limit is not None and budget.total is not None and budget.total > budget.limit - budget.margin:
+            out.update(want=False, reason="превышен лимит сети")
+    if out["want"]:
+        memory.water = mode
+    return out
 
 
 def decisions(result: dict[str, Any]) -> dict[str, tuple[str, str]]:
@@ -526,6 +578,8 @@ def decisions(result: dict[str, Any]) -> dict[str, tuple[str, str]]:
         out["Котёл"] = (f"ступень {stages}, {result['boiler']['kw']:g} кВт" if stages else "выключен", result["boiler"]["reason"])
     if result["banya"]:  # not every pulse
         out["Баня"] = ("импульсы" if result["banya"]["active"] else "выключена", result["banya"]["reason"])
+    if result["water"]:
+        out["Горячая вода"] = ("греем" if result["water"]["want"] else "не греем", result["water"]["reason"])
     if result["grid"] == "off":
         power = result["power"]
         until = f"{power['why'] + ', ждём до' if power['why'] else 'свет ждём в'} {power['returns'][11:16]}" if power["returns"] else power["why"]

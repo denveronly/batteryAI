@@ -43,8 +43,17 @@ DEFAULTS: dict[str, Any] = {
     },
     # A bathhouse heated by a pump that takes heat from the heating circuit in short pulses.
     "banya": {"pump": "", "below": -3.0, "on_min": 5, "off_min": 15, "occupied": False},
+    # Hot water tank with an electric element. Overheat and leak protection stays outside the add-on.
+    "water": {
+        "ten": "", "temp": "", "power": "", "kw": 2.0,
+        "max": 65.0,                 # heat up to this
+        "night": "23:30-07:30",      # heat to the full
+        "evening": "18:00-20:30", "evening_below": 38.0, "evening_to": 45.0,  # a top-up when the tank is nearly cold
+        "sun": "09:00-15:00", "pv": "", "sun_kw": 4.0, "sun_soc": 90.0,       # from the sun's surplus
+        "inverter": "", "inverter_kw": 3.8,  # load of the inverter the element hangs on: start only below this
+    },
     # Nothing is ever switched while enabled is false.
-    "control": {"enabled": False, "thermostats": True, "heat_pump": True, "boiler": False, "banya": False, "manual_hours": 2.0},
+    "control": {"enabled": False, "thermostats": True, "heat_pump": True, "boiler": False, "banya": False, "water": False, "manual_hours": 2.0},
     # Measured power replaces the typed one; tests switch an unknown device on for a few minutes.
     "learn": {"apply": True, "tests": True},
     "ramp_min": 5,               # electric heaters are switched on one at a time, this far apart
@@ -150,9 +159,21 @@ def validate(raw: Any) -> dict[str, Any]:
     for key in ("eco_option", "run_option"):
         hp[key] = str(hp[key]).strip()[:40]
     control = s["control"]
-    for key in ("enabled", "thermostats", "heat_pump", "boiler", "banya"):
+    for key in ("enabled", "thermostats", "heat_pump", "boiler", "banya", "water"):
         control[key] = _flag(control[key])
     control["manual_hours"] = _number(control["manual_hours"], "Уступать ручным изменениям", 0, 48)
+    water = s["water"]
+    for key in ("ten", "temp", "power", "pv", "inverter"):
+        water[key] = _entity(water[key], "Горячая вода")
+    for key in ("night", "evening", "sun"):
+        water[key] = str(water[key] or "").replace(" ", "")
+        if water[key] and not WINDOW.match(water[key]):
+            raise Invalid("Горячая вода: часы нужны в виде 23:30-07:30")
+    for key, low, high in (("kw", 0.1, 30), ("max", 30, 75), ("evening_below", 10, 70), ("evening_to", 10, 75),
+                           ("sun_kw", 0, 100), ("sun_soc", 0, 100), ("inverter_kw", 0, 100)):
+        water[key] = _number(water[key], "Горячая вода", low, high)
+    if water["evening_below"] >= water["evening_to"]:
+        raise Invalid("Горячая вода: вечером греть нужно выше, чем порог включения")
     s["learn"] = {key: _flag(value) for key, value in s["learn"].items()}
     boiler["stage_switches"] = _entities(boiler["stage_switches"], "Ступени котла")
     boiler["power"] = _entity(boiler["power"], "Котёл")
@@ -256,7 +277,7 @@ def _view(raw: dict[str, Any]) -> dict[str, Any]:
     groups = [{"title": text(g.get("title"), 60), "items": [
         {"entity": entity, "name": text(i.get("name"), 80)} for i in rows(g.get("items")) if (entity := _entity(i.get("entity"), title))]}
         for g in rows(raw.get("groups"))]
-    return {"title": title, "place": "home" if raw.get("place") == "home" else "tab", "note": text(raw.get("note"), 600), "groups": groups,
+    return {"title": title, "place": "home" if raw.get("place") == "home" else "tab", "panel": "water" if raw.get("panel") == "water" else "", "note": text(raw.get("note"), 600), "groups": groups,
             "rules": [{"when": text(r.get("when"), 80), "what": text(r.get("what"), 400)} for r in rows(raw.get("rules"))]}
 
 

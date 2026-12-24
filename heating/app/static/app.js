@@ -409,13 +409,15 @@ const GENERAL = [
   ["Тепловой насос", "heat_pump", [["switch", "Включение", E], ["power", "Мощность", E], ["max_kw", "Максимум, кВт"], ["run_kw", "Обычно берёт, кВт"], ["eco_kw", "В экономии берёт, кВт"], ["mode", "Режим насоса", E], ["eco_option", "Название экономного режима", "text"], ["run_option", "Обычный режим, если свой неизвестен", "text"],
     ["outlet", "Температура подачи", E], ["setpoint", "Уставка подачи", E], ["lag", "Не хватает, если подача ниже уставки на, °"], ["lag_min", "и это длится дольше, мин"]]],
   ["Электрокотёл", "boiler", [["switches", "Выключатели, через запятую", E], ["stage_switches", "Выключатели ступеней по порядку", E], ["power", "Мощность", E], ["stages_kw", "Мощность ступеней, кВт, через запятую"], ["night_below", "Ночью помогает ниже, °"], ["by_day", "Днём, если комната холоднее минимума", YES]]],
-  ["Чем управлять", "control", [["thermostats", "Термостаты", YES], ["heat_pump", "Тепловой насос", YES], ["boiler", "Электрокотёл", YES], ["banya", "Насос бани", YES],
+  ["Чем управлять", "control", [["thermostats", "Термостаты", YES], ["heat_pump", "Тепловой насос", YES], ["boiler", "Электрокотёл", YES], ["banya", "Насос бани", YES], ["water", "ТЭН горячей воды", YES],
     ["manual_hours", "Ручные изменения не трогать, ч"]]],
   ["Измерение мощности", "learn", [["apply", "Брать измеренное вместо введённого", YES], ["tests", "Ненадолго включать, чтобы измерить", YES]]],
   ["Батарея", "battery", [["power", "Мощность батареи (плюс = заряд)", E], ["load", "Нагрузка дома через инвертор", E], ["capacity_kwh", "Ёмкость, кВт·ч"],
     ["reserve", "Не разряжать ниже, %"], ["charged", "Считать заряженной от, %"]]],
   ["Отключения", "outage", [["schedule", "Отключение по графику сейчас (on/off)", E], ["returns", "Когда вернётся свет", E], ["next", "Следующее отключение", E],
     ["emergency", "Аварийные отключения (on/off)", E], ["late_hours", "Запас, если свет дадут позже, ч"], ["unknown_hours", "Если время неизвестно, тянуть, ч"]]],
+  ["Горячая вода", "water", [["ten", "ТЭН", E], ["temp", "Температура бака", E], ["power", "Мощность ТЭН", E], ["kw", "Берёт, кВт"], ["pv", "Мощность солнечных панелей", E],
+    ["inverter", "Нагрузка инвертора, где стоит ТЭН", E], ["inverter_kw", "Включать, если инвертор загружен не больше, кВт"]]],
   ["Баня", "banya", [["pump", "Насос", E], ["below", "Импульсы на морозе ниже, °"], ["on_min", "Включать на, мин"], ["off_min", "Пауза, мин"]]],
   ["Правила", null, [["outdoor", "Датчики улицы, через запятую", E], ["frost_below", "Мороз: насоса не хватает ниже, °"],
     ["rooms_at_once", "Термостатов греть сразу в мороз"], ["hysteresis", "Гистерезис, °"], ["sensor_max_age_min", "Датчик устарел через, мин"],
@@ -491,11 +493,27 @@ function viewBody(v) {
     v.rules.length ? el("h3", { textContent: "По времени и условиям" }) : null,
     v.rules.length ? el("div", { className: "log" }, v.rules.flatMap((r) => [el("b", { textContent: r.when }), el("span", { textContent: r.what })])) : null].filter(Boolean);
 }
+// Hot water: what is decided now, and its settings. The form is kept while the page refreshes.
+const waterForm = el("div");
+async function openWater() {
+  try { await loadSettings(); } catch { showError("Настройки не загрузились."); return; }
+  const draft = structuredClone(form), w = draft.water, note = el("span", { className: "muted", role: "status" });
+  waterForm.replaceChildren(el("div", { className: "steppers" }, stepper(w, "max", "Греть бак до", 1, 30, 75, deg), stepper(w, "evening_below", "Вечером включать при", 1, 10, 70, deg), stepper(w, "evening_to", "Вечером греть до", 1, 10, 75, deg)),
+    el("div", { className: "fields times" }, field(w, "night", "Ночной нагрев, часы", "text"), field(w, "evening", "Вечерний догрев, часы (пусто = не греть)", "text"), field(w, "sun", "От солнца, часы (пусто = не греть)", "text"), field(w, "sun_kw", "От солнца, если панели дают от, кВт"), field(w, "sun_soc", "и батарея заряжена от, %"),
+      flag(draft.control, "water", "ТЭНом управляет HeatAI")),
+    el("div", { className: "actions" }, el("button", { type: "button", className: "primary", textContent: "Сохранить", onclick: async () => { if (await save(draft, note)) { await openWater(); } } }), note));
+}
+function waterPanel() {
+  const w = data.plan && data.plan.water;
+  if (!w) return [];
+  return [el("div", { className: "facts" }, fact("water_floor", "Бак", deg(w.temperature), w.want ? `Греем до ${deg(w.goal)}` : ""),
+    fact("boiler", "ТЭН", w.want ? "Греть" : "Не греть", `${w.running == null ? "Нет связи" : w.running ? "Сейчас работает" : "Сейчас выключен"}. ${capital(w.reason)}`, w.want)), waterForm];
+}
 function renderViews() {
   const tabs = data.views.filter((v) => v.place === "tab");
   $("tabs").replaceChildren(...tabs.map((v) => el("button", { type: "button", className: openView === v.title ? "on" : "", textContent: v.title, onclick: () => showTab("view", v.title) })));
   const view = tabs.find((v) => v.title === openView);
-  $("view").replaceChildren(...(view ? [el("h2", { textContent: view.title }), el("div", { className: "panel view" }, viewBody(view))] : []));
+  $("view").replaceChildren(...(view ? [el("h2", { textContent: view.title }), el("div", { className: "panel view" }, view.panel === "water" ? waterPanel() : [], viewBody(view))] : []));
 }
 const homeViews = () => data.views.filter((v) => v.place === "home").flatMap((v) => [el("h2", { textContent: v.title }), el("div", { className: "panel view" }, viewBody(v))]);
 async function loadViews() {
@@ -550,6 +568,7 @@ async function showTab(tab, title = null) {
   document.querySelectorAll("nav > button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
   for (const id of ["home", "view", "log", "settings"]) $(id).hidden = id !== tab;
   if (data) renderViews();
+  if (tab === "view" && data.views.some((v) => v.title === title && v.panel === "water")) openWater();
   if (tab === "settings") try { await loadSettings(); renderSettings(); } catch { showError("Настройки не загрузились."); }
 }
 document.querySelectorAll("nav > button").forEach((button) => button.addEventListener("click", () => showTab(button.dataset.tab)));

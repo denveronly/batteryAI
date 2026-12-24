@@ -133,6 +133,8 @@ def targets(settings: dict[str, Any], plan: dict[str, Any], states: States, kept
         bath = plan["banya"]
         if bath["active"] or "banya" in kept.get("started", []):
             out.append(_switch("Насос бани", settings["banya"]["pump"], bath["want"], states, bath["reason"]))
+    if rules["water"] and plan["water"]:
+        out.append(_switch("Горячая вода, ТЭН", settings["water"]["ten"], plan["water"]["want"], states, plan["water"]["reason"]))
     return out
 
 
@@ -167,6 +169,8 @@ class Controller:
         rules = settings["control"]
         heat = {*(settings["boiler"]["switches"] if rules["boiler"] else []),
                 *(d["entity"] for r in settings["rooms"] for d in r["devices"] if d["control"] and d["kind"] in ("ac", "heater"))}
+        if rules["water"]:
+            heat.add(settings["water"]["ten"])
         for entity in sorted(heat):
             if (states.get(entity) or {}).get("state") in ("on", "heat") and entity not in started:
                 started.append(entity)
@@ -265,9 +269,10 @@ class Controller:
     def release(self, settings: dict[str, Any], states: States) -> list[Target]:
         """The add-on stops: electric heat it has started must not stay on without supervision."""
         out = []
-        electric = {*settings["boiler"]["switches"],
+        electric = {*settings["boiler"]["switches"], *([settings["water"]["ten"]] if settings["water"]["ten"] else []),
                     *(d["entity"] for r in settings["rooms"] for d in r["devices"] if d["kind"] in ("ac", "heater"))}
         names = {e: "Котёл" for e in settings["boiler"]["switches"]}
+        names[settings["water"]["ten"]] = "Горячая вода, ТЭН"
         names.update({d["entity"]: f"{r['name']}, {TITLES[d['kind']]}" for r in settings["rooms"] for d in r["devices"]})
         for entity in electric.intersection(self.data["kept"].get("started", [])) - set(self.data["manual"]):
             state = (states.get(entity) or {}).get("state")

@@ -1,3 +1,7 @@
+## 0.8.0
+- Hot water: the tank's electric element by time (night, evening top-up, sun), with its own screen and settings.
+  Only shown until "ТЭНом управляет HeatAI" is turned on. Overheat and leak protection stays in other automations
+
 ## 0.7.1
 - When the grid is late, the plan waits another 75 minutes instead of at once expecting an outage of unknown length
 - Battery charging gives way to loads behind the inverter, so it no longer counts against them in the grid limit
