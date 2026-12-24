@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1] / "app"))
 import history  # noqa: E402
 from config import Invalid, Store, validate  # noqa: E402
-from engine import Memory, in_window, plan  # noqa: E402
+from engine import Memory, in_window, is_on, plan  # noqa: E402
 
 TZ = timezone(timedelta(hours=2))
 NIGHT, DAY = datetime(2026, 1, 15, 1, 0, tzinfo=TZ), datetime(2026, 1, 15, 14, 0, tzinfo=TZ)
@@ -288,6 +288,11 @@ def test_own_climate_history(tmp_path):
     assert history.runs(entity, rows, ts + 1200, ts + 86400) == [[ts + 1200, ts + 2400]]
     points = history.series(rows, ts, ts + 86400, "current_temperature")
     assert points[4][1] == 20.5 and points[20][1] is None and points[-1][1] == 20.5
+
+
+def test_cooling_is_not_heating():
+    mode = lambda state: is_on({"climate.ac": {"state": state, "attributes": {}}}, "climate.ac")  # noqa: E731
+    assert mode("heat") and not mode("cool") and not mode("dry") and mode("unavailable") is None
 
 
 def test_empty_settings_work():

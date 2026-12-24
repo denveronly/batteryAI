@@ -1,4 +1,4 @@
-# Heating
+# HeatAI
 
 Plans heating for the whole house. **This version only watches:** it contains no code that calls a
 Home Assistant service, so it cannot switch anything. Compare its plan with what the house does,

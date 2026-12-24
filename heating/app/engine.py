@@ -44,14 +44,14 @@ def kilowatts(states: States, entity: str) -> float | None:
 
 
 def is_on(states: States, entity: str) -> bool | None:
-    """Is a switch or climate entity really drawing power; None when unknown."""
+    """Is a switch on or a climate entity heating; None when unknown."""
     item = states.get(entity) or {}
     state = item.get("state")
     if state in (None, "unknown", "unavailable"):
         return None
     if entity.startswith("climate."):
         action = (item.get("attributes") or {}).get("hvac_action")
-        return action in ("heating", "preheating") if action else state not in ("off", "fan_only")
+        return action in ("heating", "preheating") if action else state not in ("off", "fan_only", "cool", "dry")
     return state == "on"
 
 

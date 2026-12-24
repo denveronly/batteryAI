@@ -1,3 +1,7 @@
+## 0.3.2
+- The add-on is now called HeatAI (the slug stays `heating`, so settings and history are kept)
+- An air conditioner that cools or dries is not counted as heating
+
 ## 0.3.1
 - Thermostats, floors and air conditioners get a history even when the recorder leaves out climate entities:
   the add-on keeps it itself from now on (30 days)
