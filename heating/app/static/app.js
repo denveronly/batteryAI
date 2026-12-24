@@ -141,7 +141,9 @@ function renderHistory() {
     const group = svg("g", { class: `pick${picked && picked !== name ? " dim" : ""}` });
     if (color) group.append(svg("line", { x1: 0, x2: 10, y1: at - 4, y2: at - 4, stroke: color, "stroke-width": 3 }));
     group.append(text(name, color ? 16 : 0, at, { class: "name" }));
-    if (idle.length) group.append(text(`не включались: ${idle.map((l) => LANES[l.kind].toLowerCase()).join(", ")}`, narrow ? 16 : left, narrow ? at + 14 : at));
+    const list = (items) => items.map((l) => LANES[l.kind].toLowerCase()).join(", "), off = idle.filter((l) => l.known), blank = idle.filter((l) => !l.known);
+    const line = [off.length && `не включались: ${list(off)}`, blank.length && `нет истории: ${list(blank)}`].filter(Boolean).join("; ");
+    if (line) group.append(text(line, narrow ? 16 : left, narrow ? at + 14 : at));
     if (color) { group.addEventListener("click", () => pick(name)); }
     lanes.push(group);
     at += idle.length && narrow ? 30 : 16;
@@ -217,7 +219,7 @@ function renderHistory() {
   });
   const chosen = past.rooms.find((r) => r.name === picked), times = chosen && el("div", { className: "times" }, el("b", { textContent: `${chosen.name}: когда грелось` }),
     chosen.lanes.map((l) => el("div", {}, el("span", { textContent: `${LANES[l.kind]}: ` }), el("span", { className: "muted", textContent: l.runs.length
-      ? `${lasting(l.runs.reduce((sum, [a, b]) => sum + b - a, 0))} всего. ${l.runs.slice(-12).map(([a, b]) => `${clock(a, hours > 24)}–${past.to - b < 60 ? "сейчас" : clock(b)}`).join(", ")}${l.runs.length > 12 ? ` (последние 12 из ${l.runs.length})` : ""}` : "не включалось" }))));
+      ? `${lasting(l.runs.reduce((sum, [a, b]) => sum + b - a, 0))} всего. ${l.runs.slice(-12).map(([a, b]) => `${clock(a, hours > 24)}–${past.to - b < 60 ? "сейчас" : clock(b)}`).join(", ")}${l.runs.length > 12 ? ` (последние 12 из ${l.runs.length})` : ""}` : l.known ? "не включалось" : "истории ещё нет" }))));
   historyBox.replaceChildren(head, frame, el("div", { className: "muted small" }, past.outages.length ? "Серый фон: не было света. " : "", "Полосы показывают реальную работу, а не план. Нажмите на комнату, чтобы выделить её."),
     ...rows, times || "", pastError ? el("p", { className: "muted", textContent: pastError }) : "");
 }

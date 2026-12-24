@@ -274,5 +274,21 @@ def test_history_holds_states_and_joins_runs():
     assert result["outages"] == [[base + 18000, base + 24000]]
 
 
+def test_own_climate_history(tmp_path):
+    pytest.importorskip("aiohttp")
+    from main import Log
+    entity, ts, log = "climate.kid", int(NIGHT.timestamp()), Log(tmp_path / "h.db")
+    state = lambda action: {entity: {"state": "heat", "attributes": {"hvac_action": action, "current_temperature": 20.5}}}  # noqa: E731
+    for minute in range(0, 60):
+        log.record_climate(ts + minute * 60, [entity], state("heating" if 10 <= minute < 40 else "idle"))
+    log.record_climate(ts + 59 * 60, [entity], state("heating"))
+    log = Log(tmp_path / "h.db")  # restarted two hours later
+    log.record_climate(ts + 180 * 60, [entity], state("idle"))
+    rows = log.climate_rows(entity, ts + 1200)
+    assert history.runs(entity, rows, ts + 1200, ts + 86400) == [[ts + 1200, ts + 2400]]
+    points = history.series(rows, ts, ts + 86400, "current_temperature")
+    assert points[4][1] == 20.5 and points[20][1] is None and points[-1][1] == 20.5
+
+
 def test_empty_settings_work():
     assert plan(validate({}), {}, NIGHT, Memory())["rooms"] == []

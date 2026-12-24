@@ -1,3 +1,8 @@
+## 0.3.1
+- Thermostats, floors and air conditioners get a history even when the recorder leaves out climate entities:
+  the add-on keeps it itself from now on (30 days)
+- The chart tells "never ran" from "no history"
+
 ## 0.3.0
 - Home page: temperatures of all rooms on one chart and, on the same time axis, when the heat pump, boiler,
   thermostats, floors, heaters and air conditioners really ran; 12 h, 24 h or 3 days; outages are shaded

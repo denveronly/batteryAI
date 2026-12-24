@@ -1,5 +1,5 @@
 name: Heating
-version: "0.3.0"
+version: "0.3.1"
 slug: heating
 description: Plans heating by room priority, day/night tariff and grid power limit (watch-only for now)
 url: https://github.com/denveronly/batteryai/tree/main/heating

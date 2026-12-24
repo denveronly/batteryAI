@@ -39,6 +39,12 @@ class Log:
         self.db.execute("CREATE TABLE IF NOT EXISTS log (ts INTEGER, what TEXT, decision TEXT, reason TEXT)")
         self.db.execute("CREATE INDEX IF NOT EXISTS log_ts ON log (ts)")
         self.db.execute("DROP TABLE IF EXISTS temps")  # 0.2.0; the recorder's history is used instead
+        # Many recorders leave out climate entities, so their states are kept here as well.
+        self.db.execute("CREATE TABLE IF NOT EXISTS climate (ts INTEGER, entity TEXT, state TEXT, action TEXT, temp REAL)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS climate_ts ON climate (entity, ts)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS seen (id INTEGER PRIMARY KEY, ts INTEGER)")
+        self.seen = (self.db.execute("SELECT ts FROM seen").fetchone() or (0,))[0]
+        self.climate: dict[str, tuple] = {}
         self.last: dict[str, str] = {}
 
     def record(self, ts: int, items: dict[str, tuple[str, str]]) -> None:
@@ -48,6 +54,32 @@ class Log:
         with self.db:
             self.db.executemany("INSERT INTO log VALUES (?, ?, ?, ?)", rows)
             self.db.execute("DELETE FROM log WHERE ts < ?", (ts - KEEP_DAYS * 86400,))
+
+    def record_climate(self, ts: int, entities: list[str], states: dict[str, dict[str, Any]]) -> None:
+        rows = []
+        if self.seen and ts - self.seen > 5 * INTERVAL:  # we were not looking: no guess about that time
+            rows = [(self.seen, e, "unavailable", None, None) for e in entities]
+            self.climate.clear()
+        for entity in entities:
+            item = states.get(entity) or {}
+            attributes = item.get("attributes") or {}
+            now = (item.get("state") or "unavailable", attributes.get("hvac_action"), attributes.get("current_temperature"))
+            if self.climate.get(entity) != now:
+                self.climate[entity] = now
+                rows.append((ts, entity, *now))
+        with self.db:
+            self.db.executemany("INSERT INTO climate VALUES (?, ?, ?, ?, ?)", rows)
+            self.db.execute("INSERT OR REPLACE INTO seen VALUES (1, ?)", (ts,))
+            self.db.execute("DELETE FROM climate WHERE ts < ?", (ts - KEEP_DAYS * 86400,))
+        self.seen = ts
+
+    def climate_rows(self, entity: str, start: float) -> list[dict[str, Any]]:
+        """Shaped like the recorder's answer; begins with the state that was in effect at `start`."""
+        first = self.db.execute("SELECT MAX(ts) FROM climate WHERE entity = ? AND ts <= ?", (entity, int(start))).fetchone()[0]
+        rows = self.db.execute("SELECT ts, state, action, temp FROM climate WHERE entity = ? AND ts >= ? ORDER BY ts, rowid",
+                               (entity, first if first is not None else int(start)))
+        return [{"state": state, "last_updated": datetime.fromtimestamp(ts, timezone.utc).isoformat(),
+                 "attributes": {"hvac_action": action, "current_temperature": temp}} for ts, state, action, temp in rows]
 
     def recent(self, limit: int = 200) -> list[dict[str, Any]]:
         rows = self.db.execute("SELECT ts, what, decision, reason FROM log ORDER BY ts DESC, rowid DESC LIMIT ?", (limit,))
@@ -68,6 +100,9 @@ class App:
         self.history_lock = asyncio.Lock()
         self.histories: dict[int, tuple[float, dict[str, Any]]] = {}
 
+    def climates(self) -> list[str]:
+        return [e for e in history.entities(self.store.settings) if e.startswith("climate.")]
+
     async def update(self) -> None:
         async with self.lock:
             try:
@@ -76,6 +111,7 @@ class App:
                 self.states = await self.ha.states()
                 self.result = plan(self.store.settings, self.states, datetime.now(self.zone), self.memory)
                 self.log.record(int(time.time()), decisions(self.result))
+                self.log.record_climate(int(time.time()), self.climates(), self.states)
                 self.error = None
             except HAError as err:
                 self.error = str(err)
@@ -115,6 +151,9 @@ class App:
                     rows = await self.ha.history(ids, start, end) if ids else {}
                 except HAError as err:
                     return web.json_response({"error": str(err)}, status=502)
+                for entity in self.climates():
+                    if not rows.get(entity):
+                        rows[entity] = self.log.climate_rows(entity, start.timestamp())
                 result = await asyncio.to_thread(history.build, settings, rows, start.timestamp(), end.timestamp())
                 self.histories[hours] = (time.time(), result)
         return web.json_response(result)
