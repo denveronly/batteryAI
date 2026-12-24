@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import os
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, urlencode
 
 import aiohttp
 
@@ -36,10 +38,10 @@ class HomeAssistant:
         self._api = os.environ.get("HA_URL", "http://supervisor/core").rstrip("/") + "/api"
         self._headers = {"Authorization": f"Bearer {find_token()}"}
 
-    async def _get(self, path: str) -> Any:
+    async def _get(self, path: str, timeout: int = 20) -> Any:
         try:
             async with self._session.get(
-                self._api + path, headers=self._headers, timeout=aiohttp.ClientTimeout(total=20)
+                self._api + path, headers=self._headers, timeout=aiohttp.ClientTimeout(total=timeout)
             ) as response:
                 if response.status != 200:
                     raise HAError(f"Home Assistant ответил HTTP {response.status}")
@@ -49,6 +51,13 @@ class HomeAssistant:
 
     async def states(self) -> dict[str, dict[str, Any]]:
         return {item["entity_id"]: item for item in await self._get("/states")}
+
+    async def history(self, entities: list[str], start: datetime, end: datetime) -> dict[str, list[dict[str, Any]]]:
+        """State changes with attributes (a thermostat's action is an attribute)."""
+        query = urlencode({"filter_entity_id": ",".join(entities), "end_time": end.isoformat(),
+                           "significant_changes_only": "0"})
+        rows = await self._get(f"/history/period/{quote(start.isoformat())}?{query}", timeout=90)
+        return {item[0]["entity_id"]: item for item in rows if item}
 
     async def time_zone(self) -> str:
         return (await self._get("/config")).get("time_zone") or "UTC"

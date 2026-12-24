@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "app"))
+import history  # noqa: E402
 from config import Invalid, Store, validate  # noqa: E402
 from engine import Memory, in_window, plan  # noqa: E402
 
@@ -252,6 +253,25 @@ def test_running_water_floor_stays_on_between_its_thresholds():
     assert not by_name(plan(s, states, DAY, Memory()))["Kid"]["devices"][0]["want"]
     states["switch.kid"]["state"] = "on"
     assert by_name(plan(s, states, DAY, Memory()))["Kid"]["devices"][0]["want"]
+
+
+def test_history_holds_states_and_joins_runs():
+    base = NIGHT.timestamp()
+    at = lambda m: (NIGHT + timedelta(minutes=m)).isoformat()  # noqa: E731
+    row = lambda m, state, **attributes: {"state": state, "attributes": attributes, "last_updated": at(m)}  # noqa: E731
+    rows = {
+        "sensor.kid": [row(-60, "20"), row(360, "unavailable"), row(720, "22")],
+        "switch.kid": [row(-10, "on"), row(60, "off"), row(61, "on"), row(120, "unavailable")],
+        "climate.kid": [row(0, "heat", hvac_action="idle"), row(30, "heat", hvac_action="heating"), row(90, "heat", hvac_action="idle")],
+        "binary_sensor.grid": [row(0, "on"), row(300, "off"), row(400, "on")],
+    }
+    result = history.build(one(), rows, base, base + 86400)
+    kid = result["rooms"][0]
+    values = [v for _, v in kid["points"]]
+    assert values[0] == 20 and values[90] is None and values[-1] == 22
+    assert kid["lanes"][0]["runs"] == [[base + 1800, base + 5400]]
+    assert kid["lanes"][1]["runs"] == [[base, base + 7200]]  # a one-minute gap is one run
+    assert result["outages"] == [[base + 18000, base + 24000]]
 
 
 def test_empty_settings_work():

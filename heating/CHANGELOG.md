@@ -1,3 +1,10 @@
+## 0.3.0
+- Home page: temperatures of all rooms on one chart and, on the same time axis, when the heat pump, boiler,
+  thermostats, floors, heaters and air conditioners really ran; 12 h, 24 h or 3 days; outages are shaded
+- Minimum, maximum and current temperature of every room on one scale
+- History comes from the Home Assistant recorder, so it is there right after the installation.
+  Layout after [temp-range-card](https://github.com/mawmawmawm/temp-range-card) by Martin Weber
+
 ## 0.2.0
 - New panel: the house by floors, room tiles with temperature, goal and what heats, 24 h temperature charts,
   grid use against the limit

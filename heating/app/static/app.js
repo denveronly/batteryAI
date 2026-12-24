@@ -32,7 +32,7 @@ const KINDS = { water_floor: "Водяной пол", ac: "Кондиционе�
 const SHORT = { water_floor: "Водяной пол", ac: "Кондиционер", floor: "Эл. пол", heater: "Обогреватель" };
 const deg = (v) => v == null ? "—" : `${Number(v).toFixed(1).replace(/\.0$/, "").replace("-", "−")}°`;
 const kw = (v) => v == null ? "нет данных" : `${Number(v).toFixed(1)} кВт`;
-let data = null, form = null, entities = new Map(), openRoom = null;
+let past = null, hours = 24, picked = null, pastError = "", data = null, form = null, entities = new Map(), openRoom = null;
 
 // --- Home
 function fact(name, title, value, note, hot) {
@@ -94,7 +94,132 @@ function tile(r) {
     el("span", { className: "devices" },
       r.thermostat && el("span", { className: `device${thermostatHeats(r) ? " on" : ""}` }, icon("thermostat"), r.thermostat.want == null ? "не трогаем" : deg(r.thermostat.want)),
       r.devices.map((d) => el("span", { className: `device${d.want ? " on" : ""}`, title: d.reason }, icon(d.kind), SHORT[d.kind]))),
-    spark(data.history[r.name]));
+    spark(pointsOf(r.name)));
+}
+// --- History: temperatures of all rooms and, on the same time axis, when each source ran.
+// The layout follows temp-range-card by Martin Weber (github.com/mawmawmawm/temp-range-card).
+const LANES = { thermostat: "Отопление", pump: "Тепловой насос", boiler: "Электрокотёл", ...SHORT };
+const historyBox = el("div", { className: "panel history" });
+const pointsOf = (name) => ((past && past.rooms.find((r) => r.name === name) || {}).points || []).filter((p) => p[1] != null);
+function colorOf(name) {  // by name, so that changing the priority does not repaint the rooms
+  const index = past.rooms.map((r) => r.name).sort().indexOf(name);
+  return index < 8 ? `var(--s${index + 1})` : "var(--muted)";
+}
+const clock = (t, day) => new Date(t * 1000).toLocaleString("ru", day ? { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+function lasting(seconds) {
+  const minutes = Math.max(1, Math.round(seconds / 60)), h = Math.floor(minutes / 60);
+  return h ? `${h} ч${minutes % 60 ? ` ${minutes % 60} мин` : ""}` : `${minutes} мин`;
+}
+async function loadHistory() {
+  try {
+    const wanted = hours, response = await fetch(`api/history?hours=${wanted}`), body = await response.json();
+    if (wanted !== hours) return;
+    if (response.ok) { past = body; pastError = ""; } else pastError = body.error;
+  } catch { pastError = "История не загрузилась."; }
+  renderHome();
+}
+function pick(name) { picked = picked === name ? null : name; renderHistory(); }
+function renderHistory() {
+  const range = el("div", { className: "switch", role: "group", ariaLabel: "За какое время" }, [[12, "12 ч"], [24, "Сутки"], [72, "3 дня"]].map(([value, text]) =>
+    el("button", { type: "button", className: hours === value ? "on" : "", ariaPressed: String(hours === value), textContent: text,
+      onclick: () => { hours = value; renderHistory(); loadHistory(); } })));
+  const head = el("div", { className: "top" }, el("h3", { textContent: "Как грелось и что включалось" }), range);
+  if (!past || !past.rooms.length) {
+    historyBox.replaceChildren(head, el("p", { className: "muted", textContent: pastError || (past ? "Истории пока нет: добавьте комнаты." : "Загружаю историю…") }));
+    return;
+  }
+  const width = Math.max(300, historyBox.clientWidth - 34), narrow = width < 640, left = narrow ? 92 : 150, right = 6;
+  const x = (t) => left + (t - past.from) / (past.to - past.from) * (width - left - right);
+  const values = past.rooms.flatMap((r) => r.points.map((p) => p[1])).filter((v) => v != null);
+  const low = values.length ? Math.floor(Math.min(...values)) : 18, high = Math.max(low + 2, values.length ? Math.ceil(Math.max(...values)) : 24);
+  const plot = 210, y = (v) => 10 + (high - v) / (high - low) * (plot - 10);
+  const parts = [], text = (string, tx, ty, attributes = {}) => { const node = svg("text", { x: tx, y: ty, ...attributes }); node.textContent = string; return node; };
+
+  // Lanes under the plot; sources that never ran are only named.
+  let at = plot + 18;
+  const lanes = [], heading = (name, color, idle) => {
+    const group = svg("g", { class: `pick${picked && picked !== name ? " dim" : ""}` });
+    if (color) group.append(svg("line", { x1: 0, x2: 10, y1: at - 4, y2: at - 4, stroke: color, "stroke-width": 3 }));
+    group.append(text(name, color ? 16 : 0, at, { class: "name" }));
+    if (idle.length) group.append(text(`не включались: ${idle.map((l) => LANES[l.kind].toLowerCase()).join(", ")}`, narrow ? 16 : left, narrow ? at + 14 : at));
+    if (color) { group.addEventListener("click", () => pick(name)); }
+    lanes.push(group);
+    at += idle.length && narrow ? 30 : 16;
+  };
+  const draw = (lane, color, name) => {
+    const group = svg("g", { class: name && picked && picked !== name ? "dim" : "" });
+    group.append(text(LANES[lane.kind], color ? 16 : 0, at + 1), svg("line", { class: "grid", x1: left, x2: width - right, y1: at - 3, y2: at - 3 }));
+    for (const [a, b] of lane.runs) {
+      const bar = svg("rect", { x: x(a), y: at - 8, width: Math.max(3, x(b) - x(a)), height: 10, rx: 3, fill: color || "var(--muted)" });
+      const title = svg("title"); title.textContent = `${LANES[lane.kind]}: ${clock(a, hours > 24)}–${clock(b)}, ${lasting(b - a)}`;
+      bar.append(title); group.append(bar);
+    }
+    lanes.push(group); at += 17;
+  };
+  const block = (name, color, all) => {
+    const active = all.filter((l) => l.runs.length);
+    heading(name, color, all.filter((l) => !l.runs.length));
+    active.forEach((l) => draw(l, color, color && name));
+    at += 8;
+  };
+  if (past.sources.length) block("Источники", null, past.sources);
+  past.rooms.forEach((r) => block(r.name, colorOf(r.name), r.lanes));
+  const height = at + 16;
+
+  for (const [a, b] of past.outages) parts.push(svg("rect", { class: "outage", x: x(a), y: 10, width: Math.max(1, x(b) - x(a)), height: height - 28 }));
+  const step = high - low > 8 ? 2 : 1;
+  for (let v = low; v <= high; v += step) parts.push(svg("line", { class: "grid", x1: left, x2: width - right, y1: y(v), y2: y(v) }), text(`${v}°`, left - 8, y(v) + 4, { "text-anchor": "end" }));
+  const every = (hours > 24 ? 12 : hours > 12 ? 4 : 2) * (narrow && hours <= 24 ? 2 : 1), tick = new Date(past.from * 1000);
+  tick.setMinutes(0, 0, 0);
+  for (tick.setHours(Math.ceil((tick.getHours() + 1) / every) * every); tick / 1000 < past.to; tick.setHours(tick.getHours() + every)) {
+    const tx = x(tick / 1000), day = tick.getHours() === 0;
+    parts.push(svg("line", { class: "grid", x1: tx, x2: tx, y1: 10, y2: height - 18 }));
+    if (tx > left + 14 && tx < width - 18) parts.push(text(day ? tick.toLocaleDateString("ru", { day: "numeric", month: "short" }) : clock(tick / 1000), tx, height - 3, { "text-anchor": "middle", class: day ? "name" : "" }));
+  }
+  // The picked room is drawn last, on top.
+  for (const r of [...past.rooms].sort((a, b) => (a.name === picked) - (b.name === picked))) {
+    let d = "", pen = false;
+    for (const [t, v] of r.points) { if (v == null) pen = false; else { d += `${pen ? "L" : "M"}${x(t).toFixed(1)} ${y(v).toFixed(1)}`; pen = true; } }
+    if (d) parts.push(svg("path", { d, class: `curve${picked && picked !== r.name ? " dim" : ""}`, stroke: colorOf(r.name) }));
+  }
+  const cross = svg("line", { class: "cross", y1: 10, y2: height - 18, visibility: "hidden" });
+  const picture = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": "Температуры комнат и время работы источников тепла" }, ...parts, ...lanes, cross);
+  const tip = el("div", { className: "tip", hidden: true }), frame = el("div", { className: "frame" }, picture, tip);
+  picture.addEventListener("pointermove", (event) => {
+    const px = event.clientX - picture.getBoundingClientRect().left;
+    if (px < left || px > width - right) { tip.hidden = true; cross.setAttribute("visibility", "hidden"); return; }
+    const t = past.from + (px - left) / (width - left - right) * (past.to - past.from);
+    for (const [key, value] of [["x1", px], ["x2", px], ["visibility", "visible"]]) cross.setAttribute(key, value);
+    const running = (all) => all.filter((l) => l.runs.some(([a, b]) => t >= a && t <= b)).map((l) => LANES[l.kind].toLowerCase()).join(", ");
+    const sources = running(past.sources);
+    tip.replaceChildren(el("b", { textContent: clock(t, true) }), past.outages.some(([a, b]) => t >= a && t <= b) ? el("div", { textContent: "Света нет" }) : "",
+      sources && el("div", { className: "small", textContent: capital(sources) }),
+      ...past.rooms.filter((r) => !picked || r.name === picked).map((r) => {
+        const index = Math.min(r.points.length - 1, Math.floor((t - past.from) / (past.to - past.from) * r.points.length));
+        const key = el("i"); key.style.background = colorOf(r.name);
+        return el("div", {}, key, el("b", { textContent: deg(r.points[index] && r.points[index][1]) }), ` ${r.name}`, running(r.lanes) && el("span", { className: "muted small", textContent: `: ${running(r.lanes)}` }));
+      }));
+    tip.hidden = false;
+    tip.style.left = `${Math.max(0, px > width / 2 ? px - tip.offsetWidth - 12 : px + 12)}px`;
+  });
+  picture.addEventListener("pointerleave", () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); });
+
+  // One scale for all rooms: the range over this time and the reading now.
+  const share = (v) => `${(v - low) / (high - low) * 100}%`;
+  const rows = past.rooms.map((r) => {
+    const list = r.points.map((p) => p[1]).filter((v) => v != null), live = data.plan.rooms.find((l) => l.name === r.name), now = live && live.temperature;
+    const min = Math.min(...list), max = Math.max(...list), track = el("span", { className: "track" }), key = el("i", { className: "key" });
+    key.style.background = colorOf(r.name);
+    if (list.length) { const bar = el("i"); bar.style.left = share(min); bar.style.width = `max(4px, ${(max - min) / (high - low) * 100}%)`; bar.style.background = colorOf(r.name); track.append(bar); }
+    if (now != null) { const dot = el("u"); dot.style.left = `clamp(0%, ${share(now)}, 100%)`; track.append(dot); }
+    return el("button", { type: "button", className: `span${picked === r.name ? " on" : ""}`, ariaPressed: String(picked === r.name), onclick: () => pick(r.name) },
+      key, el("span", { textContent: r.name }), el("span", { className: "muted", textContent: list.length ? deg(min) : "—" }), track, el("span", { className: "muted", textContent: list.length ? deg(max) : "—" }), el("b", { textContent: deg(now) }));
+  });
+  const chosen = past.rooms.find((r) => r.name === picked), times = chosen && el("div", { className: "times" }, el("b", { textContent: `${chosen.name}: когда грелось` }),
+    chosen.lanes.map((l) => el("div", {}, el("span", { textContent: `${LANES[l.kind]}: ` }), el("span", { className: "muted", textContent: l.runs.length
+      ? `${lasting(l.runs.reduce((sum, [a, b]) => sum + b - a, 0))} всего. ${l.runs.slice(-12).map(([a, b]) => `${clock(a, hours > 24)}–${past.to - b < 60 ? "сейчас" : clock(b)}`).join(", ")}${l.runs.length > 12 ? ` (последние 12 из ${l.runs.length})` : ""}` : "не включалось" }))));
+  historyBox.replaceChildren(head, frame, el("div", { className: "muted small" }, past.outages.length ? "Серый фон: не было света. " : "", "Полосы показывают реальную работу, а не план. Нажмите на комнату, чтобы выделить её."),
+    ...rows, times || "", pastError ? el("p", { className: "muted", textContent: pastError }) : "");
 }
 function renderHome() {
   const p = data.plan;
@@ -103,10 +228,11 @@ function renderHome() {
   for (const r of p.rooms) floors.set(r.floor, [...(floors.get(r.floor) || []), r]);
   const order = [...floors.keys()].sort((a, b) => b.localeCompare(a, "ru", { numeric: true }));  // upper floors on top
   $("home").replaceChildren(
-    ...p.warnings.map((w) => el("div", { className: "warning", textContent: w })), system(p),
+    ...p.warnings.map((w) => el("div", { className: "warning", textContent: w })), system(p), historyBox,
     ...order.flatMap((floor) => [el("h2", { textContent: floor || "Комнаты" }), el("div", { className: "rooms" }, floors.get(floor).map(tile))]),
     p.rooms.length ? el("p", { className: "muted small", textContent: "Оранжевым отмечено то, что аддон включил бы сейчас. Нажмите на комнату, чтобы увидеть причины и поменять настройки." })
       : el("div", { className: "panel" }, el("p", { textContent: "Комнат пока нет." }), el("button", { type: "button", className: "primary", textContent: "Добавить комнату", onclick: () => showRoom(null) })));
+  renderHistory();
 }
 
 // --- Forms. Edited objects are changed in place and sent whole.
@@ -152,6 +278,7 @@ async function save(settings, note) {
     if (!response.ok) { note.textContent = body.error; return false; }
     form = body.settings;
     await refresh();
+    loadHistory();
     return true;
   } catch { note.textContent = "Не удалось сохранить, попробуйте ещё раз."; return false; }
 }
@@ -170,14 +297,14 @@ function stepper(room, key, title, step, low, high, show) {
     el("button", { type: "button", textContent: "+", ariaLabel: `${title}: больше`, onclick: move(step) })));
 }
 function chart(points, room) {
-  if (!points || points.length < 3) return el("p", { className: "muted small", textContent: "График температуры появится примерно через 15 минут работы." });
+  if (!points || points.length < 3) return el("p", { className: "muted small", textContent: "Истории температуры за это время нет." });
   const values = [...points.map((p) => p[1]), room.goal, room.minimum];
   const low = Math.floor(Math.min(...values)) - 0.5, high = Math.ceil(Math.max(...values)) + 0.5;
   const W = 700, H = 150, from = points[0][0], span = points.at(-1)[0] - from || 1;
   const x = (t) => 34 + (t - from) / span * (W - 40), y = (v) => 8 + (high - v) / (high - low) * (H - 32);
   const time = (t) => new Date(t * 1000).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
   const label = (text, tx, ty, anchor = "start") => { const node = svg("text", { x: tx, y: ty, "text-anchor": anchor }); node.textContent = text; return node; };
-  return svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": "Температура за сутки" },
+  return svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": "Температура комнаты за выбранное время" },
     svg("line", { class: "goal", x1: 34, x2: W, y1: y(room.goal), y2: y(room.goal) }), svg("line", { class: "min", x1: 34, x2: W, y1: y(room.minimum), y2: y(room.minimum) }),
     label(deg(room.goal), 0, y(room.goal) + 4), label(deg(room.minimum), 0, y(room.minimum) + 4),
     svg("path", { class: "line", d: points.map(([t, v], i) => `${i ? "L" : "M"}${x(t).toFixed(1)} ${y(v).toFixed(1)}`).join("") }),
@@ -217,7 +344,7 @@ async function showRoom(name) {
   const sheet = el("div", { className: "sheet" },
     el("div", { className: "top" }, el("h3", { textContent: name || "Новая комната" }), el("button", { type: "button", textContent: "Закрыть", onclick: () => dialog.close() })),
     live && el("div", {}, el("span", { className: "big", textContent: deg(live.temperature) }), " ", el("span", { className: "muted", textContent: status(live) })),
-    live && chart(data.history[name], live), live && decisions(live),
+    live && chart(pointsOf(name), live), live && decisions(live),
     el("div", { className: "steppers" }, stepper(room, "target", "Цель", 0.5, 5, 35, deg), stepper(room, "minimum", "Минимум", 0.5, 5, 35, deg),
       stepper(room, "priority", "Очередь, 1 = первая", 1, 1, 99, String)),
     el("details", { open: !name }, el("summary", { textContent: "Датчики, термостат и устройства" }),
@@ -287,5 +414,8 @@ document.querySelectorAll("nav button").forEach((button) => button.addEventListe
   if (button.dataset.tab === "settings") try { await loadSettings(); renderSettings(); } catch { showError("Настройки не загрузились."); }
 }));
 $("room").addEventListener("close", () => { openRoom = null; if (!$("settings").hidden) renderSettings(); });
-refresh();
-setInterval(() => { if (!openRoom) refresh(); }, 30000);
+refresh().then(loadHistory);
+setInterval(() => { if (!openRoom && !historyBox.matches(":hover")) refresh(); }, 30000);
+setInterval(() => { if (!openRoom) loadHistory(); }, 300000);
+let resizing;
+addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (data && data.plan) renderHistory(); }, 150); });

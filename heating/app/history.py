@@ -1,0 +1,87 @@
+"""What really happened, from the Home Assistant recorder: room temperatures and when each source ran."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from engine import is_on
+
+HOURS = (12, 24, 72)
+POINTS = 288  # per line; longer series are averaged
+MERGE = 120  # s; a source that drops out for less than this is drawn as one run
+
+Rows = dict[str, list[dict[str, Any]]]
+
+
+def _time(row: dict[str, Any]) -> float:
+    return datetime.fromisoformat(str(row.get("last_updated") or row["last_changed"]).replace("Z", "+00:00")).timestamp()
+
+
+def series(rows: list[dict[str, Any]], start: float, end: float, attribute: str = "") -> list[list[float | None]]:
+    """[[ts, mean], …] on an even grid. States hold until the next one; None where there is no data."""
+    step = (end - start) / POINTS
+    total, weight = [0.0] * POINTS, [0.0] * POINTS
+    for i, row in enumerate(rows):
+        raw = (row.get("attributes") or {}).get(attribute) if attribute else row.get("state")
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if not -40 < value < 60:
+            continue
+        a, b = max(_time(row), start), min(_time(rows[i + 1]) if i + 1 < len(rows) else end, end)
+        index = int((a - start) / step)
+        while a < b and index < POINTS:
+            edge = min(b, start + (index + 1) * step)
+            total[index] += value * (edge - a)
+            weight[index] += edge - a
+            a, index = edge, index + 1
+    out = [[round(start + (i + 0.5) * step), round(total[i] / weight[i], 2) if weight[i] else None] for i in range(POINTS)]
+    return out if any(v is not None for _, v in out) else []
+
+
+def runs(entity: str, rows: list[dict[str, Any]], start: float, end: float, active=None) -> list[list[int]]:
+    """[[from, to], …] while the entity was on / heating."""
+    active = active or (lambda row: is_on({entity: row}, entity))
+    out: list[list[int]] = []
+    for i, row in enumerate(rows):
+        if not active(row):
+            continue
+        a, b = max(_time(row), start), min(_time(rows[i + 1]) if i + 1 < len(rows) else end, end)
+        if b <= a:
+            continue
+        if out and a - out[-1][1] <= MERGE:
+            out[-1][1] = round(b)
+        else:
+            out.append([round(a), round(b)])
+    return out
+
+
+def entities(settings: dict[str, Any]) -> list[str]:
+    ids = [settings["heat_pump"]["switch"], settings["grid"]["status"], *settings["boiler"]["switches"]]
+    for room in settings["rooms"]:
+        ids += [*room["sensors"], room["thermostat"], *(d["entity"] for d in room["devices"])]
+    return sorted({e for e in ids if e})
+
+
+def build(settings: dict[str, Any], rows: Rows, start: float, end: float) -> dict[str, Any]:
+    def lane(kind: str, entity: str) -> dict[str, Any]:
+        return {"kind": kind, "entity": entity, "runs": runs(entity, rows.get(entity, []), start, end)}
+
+    rooms = []
+    for room in settings["rooms"]:
+        points = next((p for e in room["sensors"] if (p := series(rows.get(e, []), start, end))), [])
+        thermostat = room["thermostat"]
+        if not points and thermostat:
+            points = series(rows.get(thermostat, []), start, end, "current_temperature")
+        lanes = [lane("thermostat", thermostat)] if thermostat else []
+        rooms.append({"name": room["name"], "points": points,
+                      "lanes": lanes + [lane(d["kind"], d["entity"]) for d in room["devices"]]})
+    grid = settings["grid"]["status"]
+    pump = settings["heat_pump"]["switch"]
+    return {
+        "from": round(start), "to": round(end), "rooms": rooms,
+        "sources": ([lane("pump", pump)] if pump else []) + [lane("boiler", e) for e in settings["boiler"]["switches"]],
+        "outages": runs(grid, rows.get(grid, []), start, end, lambda row: row.get("state") == "off") if grid else [],
+    }

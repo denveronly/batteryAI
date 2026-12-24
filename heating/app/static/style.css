@@ -1,5 +1,5 @@
-:root { --bg:#eef1f4; --card:#fff; --text:#1b232d; --muted:#5d6978; --border:#d9dfe6; --accent:#0b6fc4; --heat:#d9480f; --heat-bg:#fff0e6; --cold:#1971c2; --ok:#2b8a3e; --error:#c62828; --warn:#8f5600; --warn-bg:#fff4e0; --error-bg:#fdecec; --track:#e3e8ed; color-scheme:light; }
-@media (prefers-color-scheme: dark) { :root { --bg:#111418; --card:#1b2027; --text:#e6eaf0; --muted:#9aa6b6; --border:#2e3640; --accent:#5aaef5; --heat:#ff8a4c; --heat-bg:#38231a; --cold:#6db3f2; --ok:#5fcf80; --error:#f47c7c; --warn:#f0b35a; --warn-bg:#33270f; --error-bg:#3a1717; --track:#2b323b; color-scheme:dark; } }
+:root { --bg:#eef1f4; --card:#fff; --text:#1b232d; --muted:#5d6978; --border:#d9dfe6; --accent:#0b6fc4; --heat:#d9480f; --heat-bg:#fff0e6; --cold:#1971c2; --ok:#2b8a3e; --error:#c62828; --warn:#8f5600; --warn-bg:#fff4e0; --error-bg:#fdecec; --track:#e3e8ed; --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --s5:#ee7fac; --s6:#008a17; --s7:#6a4ce2; --s8:#ec4647; color-scheme:light; }
+@media (prefers-color-scheme: dark) { :root { --bg:#111418; --card:#1b2027; --text:#e6eaf0; --muted:#9aa6b6; --border:#2e3640; --accent:#5aaef5; --heat:#ff8a4c; --heat-bg:#38231a; --cold:#6db3f2; --ok:#5fcf80; --error:#f47c7c; --warn:#f0b35a; --warn-bg:#33270f; --error-bg:#3a1717; --track:#2b323b; --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s7:#9887ef; --s8:#eb6263; color-scheme:dark; } }
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
 body { margin:0 auto; padding:16px; max-width:1200px; background:var(--bg); color:var(--text); font:15px/1.4 system-ui,sans-serif; }
@@ -62,3 +62,18 @@ input, select { width:100%; min-height:40px; margin-top:3px; padding:6px 9px; fo
 .save { position:sticky; bottom:0; background:var(--card); padding:12px 0; } #settings .save { background:var(--bg); }
 .log { display:grid; grid-template-columns:auto 1fr; gap:6px 16px; }
 @media (max-width:700px) { body { padding:12px; } .system { grid-template-columns:1fr; } nav { margin-left:0; width:100%; } nav button { flex:1; } }
+
+.history { margin-top:12px; } .history .top { flex-wrap:wrap; align-items:center; margin-bottom:10px; }
+.switch { display:flex; border:1px solid var(--border); border-radius:10px; overflow:hidden; } .switch button { border:0; border-radius:0; min-height:36px; } .switch .on { background:var(--accent); color:var(--card); font-weight:600; }
+.frame { position:relative; } .frame svg { display:block; max-width:100%; touch-action:pan-y; }
+.frame text { fill:var(--muted); font-size:11px; } .frame text.name { fill:var(--text); font-weight:600; font-size:12px; }
+.frame .grid { stroke:var(--track); } .frame .curve { fill:none; stroke-width:2; stroke-linejoin:round; } .frame .cross { stroke:var(--muted); pointer-events:none; }
+.frame .outage { fill:var(--muted); opacity:.13; } .frame .dim { opacity:.18; } .frame .pick { cursor:pointer; }
+.tip { position:absolute; top:6px; padding:8px 11px; max-width:300px; background:var(--card); border:1px solid var(--border); border-radius:10px; box-shadow:0 4px 16px rgba(0,0,0,.18); pointer-events:none; font-size:13px; }
+.tip i { display:inline-block; width:12px; height:3px; margin-right:6px; vertical-align:middle; }
+button.span { display:grid; grid-template-columns:12px minmax(90px,170px) 44px 1fr 44px 48px; gap:10px; align-items:center; width:100%; padding:6px 8px; border:0; text-align:left; font-variant-numeric:tabular-nums; }
+button.span:first-of-type { margin-top:10px; } button.span:hover, button.span.on { background:var(--bg); }
+.key { height:4px; border-radius:2px; } .track { position:relative; height:10px; border-radius:5px; background:var(--track); } .track i { position:absolute; top:0; bottom:0; border-radius:5px; }
+.track u { position:absolute; top:-3px; width:16px; height:16px; margin-left:-8px; border-radius:50%; background:var(--card); border:3px solid var(--text); }
+.times { margin-top:10px; padding:12px; border-radius:10px; background:var(--bg); } .times div { margin-top:4px; }
+@media (max-width:700px) { button.span { grid-template-columns:10px minmax(80px,1.2fr) 40px 1fr 40px 44px; gap:6px; padding:6px 0; font-size:14px; } }
