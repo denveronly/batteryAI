@@ -25,7 +25,8 @@ room, its setpoint is raised, by at most 2 degrees.
 
 ## Setup
 
-Open the panel, Settings. Add rooms, or load a settings file. Settings are in `/data/settings.json`
+Open the panel, Settings. Add rooms, or load a settings file
+(`heating-settings.json` in the add-on's config folder is imported on the first start). Settings are in `/data/settings.json`
 and are part of Home Assistant backups. Decision changes are kept for 30 days in the log.
 
 ## Before control is added

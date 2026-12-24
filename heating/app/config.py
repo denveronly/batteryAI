@@ -171,11 +171,16 @@ def validate(raw: Any) -> dict[str, Any]:
 
 
 class Store:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, seed: Path | None = None) -> None:
         self.path = path
         self.error: str | None = None
         self.settings = validate({})
-        if path.exists():
+        if seed and seed.exists() and not path.exists():
+            try:
+                self.save(json.loads(seed.read_text(encoding="utf-8")))
+            except (OSError, ValueError) as err:
+                self.error = f"Файл {seed.name} не загружен: {err}"
+        elif path.exists():
             try:
                 self.settings = validate(json.loads(path.read_text(encoding="utf-8")))
             except (OSError, ValueError) as err:

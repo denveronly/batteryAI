@@ -15,6 +15,9 @@ ingress_port: 8099
 panel_icon: mdi:radiator
 panel_title: Отопление
 panel_admin: true
+# Only for importing heating-settings.json on the first start.
+map:
+  - addon_config:ro
 # All settings are edited in the panel and stored in /data/settings.json.
 options: {}
 schema: {}

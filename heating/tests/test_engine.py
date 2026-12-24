@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "app"))
-from config import Invalid, validate  # noqa: E402
+from config import Invalid, Store, validate  # noqa: E402
 from engine import Memory, in_window, plan  # noqa: E402
 
 TZ = timezone(timedelta(hours=2))
@@ -221,6 +221,14 @@ def test_unreachable_device_reserves_no_power():
     states["switch.kid"]["state"] = "unavailable"
     device = by_name(plan(settings(), states, NIGHT, Memory()))["Kid"]["devices"][0]
     assert not device["want"] and "связи" in device["reason"]
+
+
+def test_seed_file_is_imported_once(tmp_path):
+    seed, path = tmp_path / "seed.json", tmp_path / "data" / "settings.json"
+    seed.write_text('{"rooms": [{"name": "Kid"}]}')
+    assert Store(path, seed).settings["rooms"][0]["name"] == "Kid"
+    seed.write_text('{"rooms": []}')
+    assert len(Store(path, seed).settings["rooms"]) == 1
 
 
 def test_empty_settings_work():

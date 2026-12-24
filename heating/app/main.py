@@ -22,6 +22,7 @@ from ha import HAError, HomeAssistant
 
 _LOGGER = logging.getLogger("heating")
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
+SEED = Path(os.environ.get("CONFIG_DIR", "/config")) / "heating-settings.json"
 STATIC = Path(__file__).parent / "static"
 INGRESS = {"172.30.32.2"}  # the Supervisor's ingress proxy; nothing else may open the panel
 INTERVAL = 60
@@ -53,7 +54,7 @@ class Log:
 
 class App:
     def __init__(self) -> None:
-        self.store = Store(DATA / "settings.json")
+        self.store = Store(DATA / "settings.json", SEED)
         self.log = Log(DATA / "heating.db")
         self.memory = Memory()
         self.ha: HomeAssistant | None = None
