@@ -33,6 +33,7 @@ class Memory:
     grid: str = "unknown"
     grid_ts: float = 0.0
     boiler_ts: float = 0.0
+    returns: float | None = None  # the planned end of this outage, kept when the schedule moves on
     level: int = 0  # how far heating is cut in this outage
     last_on: float = 0.0  # when the last electric device was allowed on
     outage: bool = False
@@ -119,10 +120,14 @@ def grid_state(settings: dict[str, Any], states: States) -> str:
 class Budget:
     """Free grid power, in total and by phase, without the devices this plan decides about."""
 
-    def __init__(self, settings: dict[str, Any], states: States, managed: list[tuple[str, float]]) -> None:
+    def __init__(self, settings: dict[str, Any], states: States, managed: list[tuple[str, float]],
+                 charging_kw: float = 0.0) -> None:
         grid = settings["grid"]
         self.limit, self.phase_limit, self.margin = grid["limit_kw"], grid["phase_limit_kw"], grid["margin_kw"]
         self.total = kilowatts(states, grid["power"])
+        # The inverter limits its own import: what is switched on behind it takes from the charging first.
+        # Counted on only while the total is within the limit, so a wrong guess corrects itself.
+        self.flex = charging_kw if self.total is not None and (self.limit is None or self.total <= self.limit - self.margin) else 0.0
         self.phases = {p: kilowatts(states, grid[f"phase_{p}"]) for p in "abc"}
         if self.total is not None and [p for p, v in self.phases.items() if v is None] == ["c"]:
             self.phases["c"] = self.total - self.phases["a"] - self.phases["b"]
@@ -140,16 +145,17 @@ class Budget:
                 self.phase_used[name] = value + (kw if phase else kw / 3)
 
     def take(self, kw: float, phase: str, running: bool, three_phase: bool = False, force: bool = False,
-             spare: float = RESTART_KW) -> str:
+             spare: float = RESTART_KW, inside: bool = False, now_kw: float = 0.0) -> str:
         """Reserves the power; returns why it does not fit, or an empty string.
         A one-phase device with no phase set is counted on every phase: the safe side."""
         spare = 0 if running else spare
+        flex = min(max(0.0, kw - now_kw), self.flex) if inside else 0.0  # what already runs is not displacing anything new
         reason = ""
         if self.blind and not running:
             reason = "нет данных о потреблении от сети"
         if not reason and self.limit is not None and self.used is not None:
             free = self.limit - self.margin - self.used
-            if kw + spare > free:
+            if kw - flex + (spare if kw > flex else 0) > free:
                 reason = f"не помещается в лимит сети: нужно {kw + spare:.1f}, свободно {max(free, 0):.1f} кВт"
         if not reason and self.phase_limit is not None:
             share = kw / 3 if three_phase else kw
@@ -160,8 +166,9 @@ class Budget:
                     break
         if reason and not force:
             return reason
+        self.flex -= flex
         if self.used is not None:
-            self.used += kw
+            self.used += kw - flex
         for name, value in self.phase_used.items():
             if value is not None and (three_phase or phase in ("", name)):
                 self.phase_used[name] = value + (kw / 3 if three_phase else kw)
@@ -272,7 +279,7 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
             elif settings["grid"]["phase_limit_kw"] is None:
                 managed.append(("", device["_now_kw"]))
             # A device on an unknown phase with a phase limit stays in the house load: the safe side.
-    budget = Budget(settings, states, managed)
+    budget = Budget(settings, states, managed, max(0.0, power["power_kw"] or 0.0) if charging else 0.0)
     if budget.limit is None and budget.phase_limit is None:
         warnings.append("Лимит сети не задан: мощность не ограничивается")
     elif budget.blind and not outage:
@@ -331,7 +338,8 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
     elif pump and not any_demand and not short and rooms:
         pump.update(want="eco", reason="все комнаты прогреты")
     if pump and not outage:
-        over = budget.take(max(hp_kw or 0.0, hp["max_kw"]), "", bool(hp_on), three_phase=True, force=True)
+        over = budget.take(max(hp_kw or 0.0, hp["max_kw"]), "", bool(hp_on), three_phase=True, force=True,
+                           inside=True, now_kw=hp_kw or 0.0)
         if over:
             warnings.append(f"Тепловой насос: {over}. Насос оставляем, остальное отключаем")
 
@@ -454,7 +462,8 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
                 queued = True
             blocked_now = False
             if want and grid_on:
-                blocked = budget.take(device["kw"], device["phase"], bool(device["running"]))
+                blocked = budget.take(device["kw"], device["phase"], bool(device["running"]),
+                                      inside=kind != "ac", now_kw=device["_now_kw"])
                 if blocked:
                     blocked_now = True
                     want, why = False, blocked
@@ -519,7 +528,7 @@ def decisions(result: dict[str, Any]) -> dict[str, tuple[str, str]]:
         out["Баня"] = ("импульсы" if result["banya"]["active"] else "выключена", result["banya"]["reason"])
     if result["grid"] == "off":
         power = result["power"]
-        until = f"свет ждём в {power['returns'][11:16]}" if power["returns"] else power["why"]
+        until = f"{power['why'] + ', ждём до' if power['why'] else 'свет ждём в'} {power['returns'][11:16]}" if power["returns"] else power["why"]
         out["Без света"] = (power["level_text"], until)
     for room in result["rooms"]:
         if room["thermostat"] and room["thermostat"]["want"] is not None:

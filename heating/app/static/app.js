@@ -67,7 +67,7 @@ function outage(p) {
   if (p.grid !== "off") return null;
   const w = p.power;
   return el("div", { className: "panel outage-card" }, el("div", { className: "top" }, el("h3", { textContent: "Света нет" }),
-    el("b", { textContent: w.returns ? `Ждём в ${at(w.returns)}` : "Когда вернётся, неизвестно" })),
+    el("b", { textContent: w.returns ? `${w.why ? "Свет задерживается, ждём" : "Ждём"} ${w.why ? "до" : "в"} ${at(w.returns)}` : "Когда вернётся, неизвестно" })),
     el("p", { textContent: w.hours == null ? "Чтобы считать, сколько протянем, укажите ёмкость батареи в настройках."
       : `В этом режиме батареи хватит на ${hoursText(w.hours)}, а нужно ${hoursText(w.need_h)}${w.why ? ` (${w.why})` : ""}.` }),
     el("ol", { className: "steps" }, STEPS.map((text, i) => el("li", { className: i === w.level ? "on" : "" }, text,

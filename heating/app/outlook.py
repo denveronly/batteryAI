@@ -9,6 +9,7 @@ from engine import Memory, States, kilowatts, number
 
 MARGIN = 1.1   # plan for a little longer than the schedule says
 EASE = 1.4     # heating is raised again only when the battery would last this much longer than needed
+LATE_MAX = 1.25  # h the grid may be late before the schedule is given up
 BASE_KW = 1.0  # assumed house load without heating when it is not measured
 # What each step of saving leaves of the heating.
 LEVELS = ("обычный режим", "насос экономит", "насос экономит, греем только главные комнаты", "насос остановлен")
@@ -38,21 +39,29 @@ def outlook(settings: dict[str, Any], states: States, now: datetime, memory: Mem
     loads = [base + keep_kw + kw for kw in (hp["run_kw"], hp["eco_kw"], hp["eco_kw"] * 0.7, 0.0)]
     hours = [None if energy is None else energy / kw for kw in loads]
 
+    ts = now.timestamp()
     emergency = (states.get(rules["emergency"]) or {}).get("state") == "on"
     schedule = (states.get(rules["schedule"]) or {}).get("state")
     returns, why = None, ""
     if emergency:
         why = "аварийные отключения, графику не верим"
+    elif outage and memory.returns and memory.returns <= ts < memory.returns + LATE_MAX * 3600:
+        # The planned end has passed. The grid is often late, but seldom by more than this.
+        returns, why = datetime.fromtimestamp(memory.returns + LATE_MAX * 3600, now.tzinfo), "свет задерживается"
     elif outage and rules["schedule"] and schedule != "on":
         why = "отключение не по графику"
     elif outage:
         returns = moment(states, rules["returns"], now, "end_time")
         if returns is None or returns <= now:
             returns, why = None, "время возврата неизвестно"
+        else:
+            memory.returns = returns.timestamp()
+    if not outage:
+        memory.returns = None
     following = moment(states, rules["next"], now) if not outage and not emergency else None
     if following and following <= now:
         following = None
-    need = (returns - now).total_seconds() / 3600 + rules["late_hours"] if returns else rules["unknown_hours"]
+    need = (returns - now).total_seconds() / 3600 + (0 if why else rules["late_hours"]) if returns else rules["unknown_hours"]
 
     level = 0
     if outage:

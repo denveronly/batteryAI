@@ -292,5 +292,35 @@ def test_release_leaves_what_a_person_has_switched():
     assert "switch.kid" not in [t.entity for t in h.controller.release(h.settings, h.states)]
 
 
+def test_a_late_grid_does_not_stop_the_pump_at_once():
+    h = House(kid=20, out=2, soc=60)
+    end = h.now + timedelta(minutes=10)
+    h.set("sensor.returns", end.isoformat())
+    h.set("binary_sensor.grid", "off")
+    h.set("sensor.grid", "unavailable")
+    h.minute(10)
+    h.set("calendar.out", "off")  # the schedule is over and already shows the next outage
+    h.set("sensor.returns", (end + timedelta(hours=11)).isoformat())
+    result = h.minute(60)
+    assert h.state("switch.hp") == "on" and result["power"]["why"] == "свет задерживается"
+    result = h.minute(30)
+    assert result["power"]["why"] == "отключение не по графику" and h.state("switch.hp") == "off"
+
+
+def test_charging_gives_way_to_what_is_behind_the_inverter():
+    def night(charge, total):
+        h = House(kid=20, bed=23, office=23, out=8, soc=60, grid=total)
+        h.states["sensor.hp"]["state"] = "50"
+        h.settings["control"]["boiler"] = False
+        h.settings["grid"].update(limit_kw=36, margin_kw=1.5)
+        h.set("sensor.bat", charge)
+        h.minute(30)
+        return h
+    h = night(15000, 28600)
+    assert h.state("switch.kid") == "on" and h.sent.count(("switch.kid", "включить")) == 1
+    assert night(500, 28600).state("switch.kid") == "off"   # hardly any charging to displace
+    assert night(15000, 35500).state("switch.kid") == "off"  # already over the limit
+
+
 def test_control_is_off_by_default():
     assert validate({})["control"]["enabled"] is False

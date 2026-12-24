@@ -1,3 +1,7 @@
+## 0.7.1
+- When the grid is late, the plan waits another 75 minutes instead of at once expecting an outage of unknown length
+- Battery charging gives way to loads behind the inverter, so it no longer counts against them in the grid limit
+
 ## 0.7.0
 - Display-only screens described in the settings (`views`): live states, a day of history and rules in words, as a
   tab or as a section below the rooms
