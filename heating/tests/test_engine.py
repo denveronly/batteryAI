@@ -448,7 +448,7 @@ def test_a_silent_sensor_is_marked_and_later_not_used():
         watch_values(settings(), states, now, memory.values)
         kid = next(r for r in plan(settings(), states, now, memory)["rooms"] if r["name"] == "Kid")
         return kid["temperature"], kid["note"]
-    assert look(0) == (23.4, "") and look(5) == (23.4, "")
+    assert look(0) == (23.4, "") and look(3) == (23.4, "")
     assert look(8)[0] == 23.4 and "не меняется 8 ч" in look(8)[1]
     assert look(25) == (20.0, "по термостату")
     states["sensor.kid"]["state"] = "23.1"

@@ -13,7 +13,9 @@ from typing import Any
 
 States = dict[str, dict[str, Any]]
 KIND_ORDER = {"water_floor": 0, "ac": 1, "floor": 2, "heater": 3}
-QUIET_H, FROZEN_H = 6, 24  # h a room sensor may show the same value: then a note, then it is not used
+QUIET_H, FROZEN_H = 4, 24  # h a room sensor may show the same value: then a note, then it is not used
+# An unattended heater: a sensor that does not move while it runs is not believed, and it never runs without a break.
+HEATER_PROOF_H, HEATER_MAX_H, HEATER_REST = 1.5, 4, 30 * 60
 WATER_BACK = 5.0  # the tank is heated again when it is this much below the goal
 FLOOR_OVER = 1.0  # floors store heat at night until the room is this much above its goal
 LIFT_MAX = 2.0  # how far above the goal a thermostat standing in another room may be raised
@@ -35,6 +37,8 @@ class Memory:
     grid: str = "unknown"
     grid_ts: float = 0.0
     boiler_ts: float = 0.0
+    rest: dict[str, float] = field(default_factory=dict)  # heaters that take a break, until when
+    deaf: dict[str, float] = field(default_factory=dict)  # heaters stopped as the sensor did not react, since when
     values: dict[str, list[float]] = field(default_factory=dict)  # room sensors: [value, since]
     water: str = ""  # why the hot water is being heated now
     returns: float | None = None  # the planned end of this outage, kept when the schedule moves on
@@ -120,10 +124,15 @@ def room_temperature(room: dict[str, Any], states: States, now: datetime, max_ag
 
     good = {e: v for e in room["sensors"] if (v := number(states, e)) is not None and -30 < v < 60
             and _age_minutes(states[e], now) <= max_age and same(e) < FROZEN_H}
-    if good:
-        quiet = min(same(e) for e in good)
-        return round(median(good.values()), 1), f"показание не меняется {quiet:.0f} ч, проверьте датчик" if quiet >= QUIET_H else ""
     value = ((states.get(room["thermostat"]) or {}).get("attributes") or {}).get("current_temperature")
+    if good:
+        quiet, reading = min(same(e) for e in good), round(median(good.values()), 1)
+        if quiet < QUIET_H:
+            return reading, ""
+        note = f"показание не меняется {quiet:.0f} ч, проверьте датчик"
+        if isinstance(value, (int, float)) and any(d["kind"] == "heater" for d in room["devices"]):
+            reading = max(reading, round(float(value), 1))  # with a heater in the room the warmer reading is the safe one
+        return reading, note
     if isinstance(value, (int, float)):
         return round(float(value), 1), "по термостату" if room["sensors"] else ""
     return None, "нет свежих данных о температуре"
@@ -477,6 +486,10 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
                 and ts - memory.changed.get(entity, 0) < settings["min_switch_min"] * 60
             if held:
                 want, why = before, "не переключаем слишком часто"
+            if kind == "heater":
+                unsafe = _heater_unsafe(room["_item"], entity, states, now, memory, bool(device["running"]))
+                if want and unsafe:
+                    want, why = False, unsafe
             starting = want and not protected and not before and not device["running"]
             if starting and ts - memory.last_on < settings["ramp_min"] * 60:
                 want, why = False, "включаем по одному" + (", возвращаем после отключения" if entity in memory.shed else "")
@@ -536,6 +549,22 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
         "phase_limit_kw": budget.phase_limit,
         "heat_pump": pump, "boiler": backup, "banya": bath, "water": water, "rooms": rooms, "warnings": warnings,
     }
+
+
+def _heater_unsafe(room: dict[str, Any], entity: str, states: States, now: datetime, memory: Memory, on: bool) -> str:
+    """Why a heater must not run now, or an empty string."""
+    ts, since = now.timestamp(), [memory.values[e][1] for e in room["sensors"] if e in memory.values]
+    if on:
+        ran = _age_minutes({"last_updated": states[entity].get("last_changed")}, now) / 60
+        if ran >= HEATER_MAX_H:
+            memory.rest[entity] = ts + HEATER_REST
+        elif ran >= HEATER_PROOF_H and since and max(since) < ts - ran * 3600:
+            memory.deaf[entity] = ts
+    if entity in memory.deaf:
+        if since and max(since) <= memory.deaf[entity]:
+            return "датчик комнаты не реагирует на обогрев, проверьте его"
+        del memory.deaf[entity]
+    return f"перерыв после {HEATER_MAX_H} ч работы" if ts < memory.rest.get(entity, 0) else ""
 
 
 def _water(settings: dict[str, Any], states: States, now: datetime, memory: Memory, power: dict[str, Any],

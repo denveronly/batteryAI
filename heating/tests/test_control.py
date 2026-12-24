@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_engine import DAY, NIGHT, house, world  # noqa: E402
 from config import validate  # noqa: E402
 from control import Controller  # noqa: E402
-from engine import Memory, plan  # noqa: E402
+from engine import Memory, plan, watch_values  # noqa: E402
 
 
 class House:
@@ -386,6 +386,40 @@ def test_hot_water_is_only_shown_until_it_is_handed_over():
     h = tank(NIGHT, 40)
     h.settings["control"]["water"] = False
     assert h.minute(5)["water"]["want"] and h.state("switch.ten") == "off"
+
+
+def heated(minutes, outage, warms):
+    """The kid's heater with a sensor that may be frozen; returns the minutes it was on in a row, at most."""
+    h = House(kid=21, bed=23, office=23, out=8, soc=95)
+    h.settings["battery"].update(capacity_kwh=500)
+    h.states["climate.kid"]["attributes"]["current_temperature"] = 20
+    if outage:
+        h.set("binary_sensor.grid", "off")
+        h.set("sensor.grid", "unavailable")
+    longest = run = 0
+    for i in range(minutes):
+        if warms and i % 40 == 0:
+            h.set("sensor.kid", 21 + (i // 40) % 2 / 10)
+        watch_values(h.settings, h.states, h.now, h.memory.values)
+        before = h.state("switch.kid")
+        h.minute()
+        if h.state("switch.kid") != before:
+            h.states["switch.kid"]["last_changed"] = h.now.isoformat()
+        run = run + 1 if h.state("switch.kid") == "on" else 0
+        longest = max(longest, run)
+    return h, longest
+
+
+def test_heater_stops_when_the_sensor_is_frozen():
+    for outage in (False, True):
+        h, longest = heated(300, outage, warms=False)
+        assert 60 <= longest <= 95 and h.state("switch.kid") == "off", (outage, longest)
+
+
+def test_heater_takes_a_break_even_with_a_live_sensor():
+    for outage in (False, True):
+        h, longest = heated(330, outage, warms=True)
+        assert 200 <= longest <= 245 and h.sent.count(("switch.kid", "включить")) == 2, (outage, longest)
 
 
 def test_control_is_off_by_default():

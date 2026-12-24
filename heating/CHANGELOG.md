@@ -1,3 +1,7 @@
+## 0.8.2
+- Heaters: stopped when the room sensor has not moved in 1.5 hours of heating, and after 4 hours without a break,
+  also during an outage. With a sensor silent for 4 hours, the warmer of the sensor and the thermostat counts
+
 ## 0.8.1
 - A room sensor that has shown the same value for 6 hours is marked, after 24 hours it is not used
 
