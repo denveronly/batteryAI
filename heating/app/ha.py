@@ -1,4 +1,4 @@
-"""Home Assistant REST client. Read-only on purpose: this version has no way to call a service."""
+"""Home Assistant REST client. call_service is used only while control is enabled in the settings."""
 
 from __future__ import annotations
 
@@ -47,6 +47,15 @@ class HomeAssistant:
                     raise HAError(f"Home Assistant ответил HTTP {response.status}")
                 return await response.json(content_type=None)
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+            raise HAError(f"Нет связи с Home Assistant: {err or type(err).__name__}") from err
+
+    async def call_service(self, domain: str, service: str, data: dict[str, Any]) -> None:
+        try:
+            async with self._session.post(f"{self._api}/services/{domain}/{service}", headers=self._headers, json=data,
+                                          timeout=aiohttp.ClientTimeout(total=20)) as response:
+                if response.status >= 400:
+                    raise HAError(f"Home Assistant отказал: HTTP {response.status}")
+        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise HAError(f"Нет связи с Home Assistant: {err or type(err).__name__}") from err
 
     async def states(self) -> dict[str, dict[str, Any]]:

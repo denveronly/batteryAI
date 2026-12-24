@@ -1,3 +1,11 @@
+## 0.5.0
+- HeatAI can control the heating. Off by default; the switch is at the top of the panel
+- Every command is logged with its reason, checked a minute later, and repeated at most three times
+- A change made by a person or another automation is left alone for two hours; an outage ends that
+- Off at once, on slowly: the boiler takes a larger stage at most every 15 minutes, the heat pump is not started
+  within 10 minutes of a stop
+- When the add-on stops, the heaters, air conditioners and boiler it has started are switched off
+
 ## 0.4.0
 - Outage: works out how long the battery lasts and when the grid returns, and cuts heating in four steps, down to
   stopping the heat pump. Emergency or unscheduled outages do not trust the schedule. Chosen heaters run to the last

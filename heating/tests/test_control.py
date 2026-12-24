@@ -1,0 +1,186 @@
+"""A small house that obeys the commands: the plan and the controller together."""
+import sys
+from datetime import timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_engine import DAY, NIGHT, house, world  # noqa: E402
+from config import validate  # noqa: E402
+from control import Controller  # noqa: E402
+from engine import Memory, plan  # noqa: E402
+
+
+class House:
+    def __init__(self, now=NIGHT, settings=None, **kw):
+        s = settings or house()
+        s["control"].update(enabled=True, boiler=True)
+        s["heat_pump"]["mode"] = "select.hp"
+        s["boiler"]["stage_switches"] = ["switch.stage1", "switch.stage2"]
+        for r in s["rooms"]:
+            for d in r["devices"]:
+                d["control"] = True
+        self.settings, self.now, self.memory, self.controller = s, now, Memory(), Controller()
+        self.states = world(now, **kw)
+        for entity, state in (("select.hp", "Boost"), ("switch.stage1", "off"), ("switch.stage2", "off"), ("sensor.bat", "0"),
+                              ("sensor.load", "8000"), ("calendar.out", "on"), ("binary_sensor.emergency", "off"),
+                              ("sensor.returns", (now + timedelta(hours=12)).isoformat())):
+            self.states[entity] = {"state": state, "attributes": {}}
+        self.sent, self.events, self.deaf = [], [], set()
+
+    def set(self, entity, state):
+        self.states[entity]["state"] = str(state)
+
+    def minute(self, count=1):
+        for _ in range(count):
+            for item in self.states.values():
+                item["last_updated"] = self.now.isoformat()
+            result = plan(self.settings, self.states, self.now, self.memory)
+            orders, events = self.controller.step(self.settings, result, self.states, self.now.timestamp())
+            self.events += events
+            for target in orders:
+                for domain, service, data in target.calls:
+                    self.sent.append((data["entity_id"], target.wish))
+                    if data["entity_id"] in self.deaf:
+                        continue
+                    item = self.states[data["entity_id"]]
+                    if domain == "switch":
+                        item["state"] = "on" if service == "turn_on" else "off"
+                    elif service == "select_option":
+                        item["state"] = data["option"]
+                    elif service == "set_temperature":
+                        item["attributes"]["temperature"] = data["temperature"]
+            self.now += timedelta(minutes=1)
+        return result
+
+    def state(self, entity):
+        return self.states[entity]["state"]
+
+
+def test_each_command_is_sent_once():
+    h = House(kid=20, bed=23, office=19, out=8)
+    h.minute(10)
+    assert h.state("switch.kid") == "on" and h.sent.count(("switch.kid", "включить")) == 1
+    assert ("climate.kid", "22°") in h.sent
+    assert len(h.sent) == len(set(h.sent))
+    assert any(e["result"] == "выполнено" for e in h.events)
+
+
+def test_outage_stops_the_pump_and_the_return_restores_it():
+    h = House(kid=20, out=2, soc=95)
+    h.minute(3)
+    h.set("binary_sensor.grid", "off")
+    h.set("sensor.grid", "unavailable")
+    h.minute(2)
+    assert h.state("switch.hp") == "off" and h.state("switch.kid") == "on"  # 12 h: the pump cannot last
+    assert h.state("switch.boiler") == "off"
+    h.set("sensor.soc", 10)
+    h.minute(2)
+    assert h.state("switch.kid") == "off"  # the reserve
+    h.set("binary_sensor.grid", "on")
+    h.set("sensor.grid", 3000)
+    h.set("sensor.soc", 97)
+    h.minute(12)
+    assert h.state("switch.hp") == "on" and h.state("select.hp") == "Boost" and h.state("switch.kid") == "on"
+    assert h.sent.count(("switch.hp", "включить")) == 1
+
+
+def test_economy_returns_to_the_persons_own_mode():
+    h = House(kid=22.5, bed=22.5, office=23, out=8)
+    h.minute(2)
+    assert h.state("select.hp") == "ECO"
+    h.set("sensor.kid", 20)
+    h.minute(2)
+    assert h.state("select.hp") == "Boost"
+
+
+def test_a_change_by_somebody_else_wins_for_a_while():
+    h = House(kid=20, out=8)
+    h.minute(3)
+    h.set("switch.kid", "off")
+    h.minute(100)
+    assert h.state("switch.kid") == "off" and any(e["result"] == "изменено не HeatAI" for e in h.events)
+    h.minute(30)
+    assert h.state("switch.kid") == "on"
+
+
+def test_no_command_to_a_missing_device_and_absence_is_not_a_manual_change():
+    h = House(kid=20, out=8)
+    h.minute(3)
+    h.set("switch.kid", "unavailable")
+    before = len(h.sent)
+    h.minute(5)
+    assert not [s for s in h.sent[before:] if s[0] == "switch.kid"]
+    h.set("switch.kid", "off")
+    h.minute(20)
+    assert h.state("switch.kid") == "on"
+
+
+def test_deaf_device_is_reported_and_not_flooded():
+    h = House(kid=20, out=8)
+    h.deaf.add("switch.kid")
+    h.minute(30)
+    assert 3 <= h.sent.count(("switch.kid", "включить")) <= 6
+    assert any(e["result"] == "не отвечает" for e in h.events)
+
+
+def test_boiler_stage_is_set_before_the_relay_and_everything_fits_the_limit():
+    h = House(kid=20, bed=20, office=20, out=-10, grid=9000)
+    h.minute(6)
+    order = [e for e, w in h.sent if w == "включить" and e in ("switch.stage1", "switch.stage2", "switch.boiler")]
+    assert order[-1] == "switch.boiler" and len(order) >= 2
+    h.now = DAY
+    h.minute(3)
+    assert h.state("switch.boiler") == "off"
+
+
+def test_boiler_does_not_flap_when_the_house_load_changes():
+    h = House(kid=20, bed=20, out=2, grid=9000)
+    h.settings["boiler"]["power"] = "sensor.boiler"
+    h.states["sensor.boiler"] = {"state": "0", "attributes": {}}
+    base = [3000, 9000, 15000, 5000]
+    for i in range(60):
+        kw = 8000 * (h.state("switch.boiler") == "on") * (h.state("switch.stage1") == "on") + 13000 * (h.state("switch.boiler") == "on") * (h.state("switch.stage2") == "on")
+        h.set("sensor.boiler", kw)
+        h.set("sensor.grid", 6000 + base[i % 4] + kw)
+        h.minute()
+        assert float(h.states["sensor.grid"]["state"]) <= 30000
+    # The load jumps over the limit every four minutes: it goes off at once, but on at most every 15 minutes.
+    assert h.sent.count(("switch.boiler", "включить")) <= 4
+
+
+def test_off_thermostat_and_uncontrolled_things_stay_alone():
+    s = house()
+    h = House(settings=s, kid=20, bed=20, out=8)
+    h.states["climate.kid"]["state"] = "off"
+    s["rooms"][0]["devices"][0]["control"] = False
+    s["control"]["heat_pump"] = False
+    h.minute(5)
+    assert not {e for e, _ in h.sent} & {"climate.kid", "switch.kid", "switch.hp", "select.hp"}
+
+
+def test_nothing_is_set_above_the_ceiling():
+    s = house()
+    s["rooms"][0]["target"] = 35
+    h = House(settings=s, kid=25, out=8)
+    h.minute(3)
+    assert h.states["climate.kid"]["attributes"]["temperature"] <= 27
+
+
+def test_stopping_the_addon_switches_its_electric_heat_off():
+    h = House(kid=20, out=8)
+    h.minute(3)
+    assert [t.entity for t in h.controller.release(h.settings, h.states)] == ["switch.kid"]
+
+
+def test_heat_pump_does_not_count_on_a_boiler_that_is_not_controlled():
+    h = House(kid=20, out=8, soc=50)
+    h.settings["control"]["boiler"] = False
+    h.set("sensor.bat", 6)
+    h.states["sensor.bat"]["attributes"] = {"unit_of_measurement": "kW"}
+    result = h.minute(5)
+    assert result["power"]["charging"] and result["boiler"]["kw"] == 0
+    assert h.state("select.hp") == "Boost" and h.state("switch.boiler") == "off"
+
+
+def test_control_is_off_by_default():
+    assert validate({})["control"]["enabled"] is False

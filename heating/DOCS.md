@@ -1,8 +1,12 @@
 # HeatAI
 
-Plans heating for the whole house. **This version only watches:** it contains no code that calls a
-Home Assistant service, so it cannot switch anything. Compare its plan with what the house does,
-then decide which devices to hand over in a later version.
+Plans and runs the heating of the whole house. Until the switch at the top of the panel is turned on, it
+only shows its plan and switches nothing. What it may control is chosen in Settings and per device.
+
+A command is sent only when a device is not as planned, logged, and checked a minute later. If anyone else
+changes a device, HeatAI leaves it alone for two hours, so overheat protection in other automations wins.
+Thermostats that are off or in eco, and air conditioners that cool, are not touched. When the add-on stops,
+it switches off the electric heat it has started.
 
 ## Rules, most important first
 
@@ -38,10 +42,10 @@ Open the panel, Settings. Add rooms, or load a settings file.
 The add-on option `import_settings` may hold the same JSON; it is used only while there are no rooms. Settings are in `/data/settings.json`
 and are part of Home Assistant backups. Decision changes are kept for 30 days in the log.
 
-## Before control is added
+## Before turning control on
 
-Existing automations that dump boiler overheating into a floor, and those that shed load on battery,
-are safety functions. The add-on must yield to them.
+Disable other automations that heat the same rooms, or the two will undo each other. Keep the safety ones,
+such as those that dump boiler overheating into a floor.
 
 ## Development
 

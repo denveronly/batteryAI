@@ -1,7 +1,7 @@
 name: HeatAI
-version: "0.4.0"
+version: "0.5.0"
 slug: heating
-description: Plans heating by room priority, day/night tariff and grid power limit (watch-only for now)
+description: Runs heating by room priority, tariff, grid power limit and battery during outages
 url: https://github.com/denveronly/batteryai/tree/main/heating
 arch:
   - aarch64
@@ -10,6 +10,7 @@ init: false
 startup: application
 boot: auto
 homeassistant_api: true
+watchdog: tcp://[HOST]:[PORT:8099]
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:radiator

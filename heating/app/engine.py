@@ -15,6 +15,9 @@ States = dict[str, dict[str, Any]]
 KIND_ORDER = {"water_floor": 0, "ac": 1, "floor": 2, "heater": 3}
 FLOOR_OVER = 1.0  # floors store heat at night until the room is this much above its goal
 LIFT_MAX = 2.0  # how far above the goal a thermostat standing in another room may be raised
+BOILER_SPARE = 1.5  # extra room needed for a larger boiler stage
+BOILER_PAUSE = 15 * 60
+GRID_HOLD = 5 * 60
 RESTART_KW = 0.5  # extra room needed to switch something on that is off now
 
 
@@ -26,6 +29,10 @@ class Memory:
     changed: dict[str, float] = field(default_factory=dict)
     short: bool = False
     lag_since: float | None = None
+    boiler_kw: float = 0.0
+    grid: str = "unknown"
+    grid_ts: float = 0.0
+    boiler_ts: float = 0.0
     level: int = 0  # how far heating is cut in this outage
     last_on: float = 0.0  # when the last electric device was allowed on
     outage: bool = False
@@ -117,10 +124,11 @@ class Budget:
                 # "" = three-phase, spread evenly.
                 self.phase_used[name] = value + (kw if phase else kw / 3)
 
-    def take(self, kw: float, phase: str, running: bool, three_phase: bool = False, force: bool = False) -> str:
+    def take(self, kw: float, phase: str, running: bool, three_phase: bool = False, force: bool = False,
+             spare: float = RESTART_KW) -> str:
         """Reserves the power; returns why it does not fit, or an empty string.
         A one-phase device with no phase set is counted on every phase: the safe side."""
-        spare = 0 if running else RESTART_KW
+        spare = 0 if running else spare
         reason = ""
         if self.blind and not running:
             reason = "нет данных о потреблении от сети"
@@ -151,12 +159,16 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
 
     warnings: list[str] = []
     night = in_window(settings["tariff"]["night"], now)
+    ts = now.timestamp()
     grid = grid_state(settings, states)
+    if grid != "unknown":
+        memory.grid, memory.grid_ts = grid, ts
+    elif ts - memory.grid_ts < GRID_HOLD:  # the sensor blinked
+        grid = memory.grid
     outage, grid_on = grid == "off", grid == "on"
     hp, boiler, banya = settings["heat_pump"], settings["boiler"], settings["banya"]
     readings = [v for e in settings["outdoor"] if (v := number(states, e)) is not None]
     outdoor = round(median(readings), 1) if readings else None
-    ts = now.timestamp()
 
     # --- Rooms and their devices as they are
     rooms: list[dict[str, Any]] = []
@@ -315,6 +327,8 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
         why, choices = "", []
         if outage or not grid_on:
             backup["reason"] = "нет света" if outage else "неизвестно, есть ли сеть"
+        elif settings["control"]["enabled"] and not settings["control"]["boiler"]:
+            backup["reason"] = "управление котлом выключено в настройках"  # so nothing may count on its heat
         elif not waiting:
             backup["reason"] = "все комнаты прогреты"
         elif not night and not (boiler["by_day"] and short and very_cold):
@@ -329,11 +343,19 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
             why = "ночной тариф, " + ("насосу не хватает мощности" if short else f"на улице {outdoor:g}°")
             choices = options[:1]
         blocked = ""
+        if boiler_on and not memory.boiler_ts:  # after a restart: what is running already
+            on = [is_on(states, e) for e in boiler["stage_switches"]]
+            memory.boiler_kw = sum(kw for kw, state in zip(boiler["stages_kw"], on) if state) or boiler["stages_kw"][0]
+        current = memory.boiler_kw
         for kw, stages in choices:
-            blocked = budget.take(kw, "", False, three_phase=True)
+            if kw > current and ts - memory.boiler_ts < BOILER_PAUSE:
+                continue  # a larger stage only after a pause, a smaller one at once
+            blocked = budget.take(kw, "", kw <= current, three_phase=True, spare=BOILER_SPARE)
             if not blocked:
                 backup.update(kw=kw, stages=stages)
                 break
+        if backup["kw"] != current:
+            memory.boiler_kw, memory.boiler_ts = backup["kw"], ts
         if why:
             backup["reason"] = why + (f"; {blocked}" if blocked else "")
     if pump and not outage and charging and (power["late"] or backup and backup["kw"]):
@@ -411,9 +433,11 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
             if starting and ts - memory.last_on < settings["ramp_min"] * 60:
                 want, why = False, "включаем по одному" + (", возвращаем после отключения" if entity in memory.shed else "")
                 queued = True
+            blocked_now = False
             if want and grid_on:
                 blocked = budget.take(device["kw"], device["phase"], bool(device["running"]))
                 if blocked:
+                    blocked_now = True
                     want, why = False, blocked
             if want and starting:
                 memory.last_on = ts
@@ -427,7 +451,9 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
             freezing = outdoor is not None and device["cold_below"] is not None and outdoor <= device["cold_below"]
             setting = device["set_day"] if not want else \
                 device["set_cold"] if freezing and device["set_cold"] is not None else device["set_night"]
-            device.update(want=want, reason=why, setpoint=setting)
+            # A floor that is only "not wanted" keeps its day setpoint; one that must not draw power is stopped.
+            stop = not want and (not grid_on or charging or blocked_now)
+            device.update(want=want, reason=why, setpoint=setting, stop=stop)
 
     # --- Bathhouse pump: pulses, so that it does not cool the whole circuit
     bath = None

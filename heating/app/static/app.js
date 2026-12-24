@@ -266,9 +266,9 @@ function renderHome() {
   for (const r of p.rooms) floors.set(r.floor, [...(floors.get(r.floor) || []), r]);
   const order = [...floors.keys()].sort((a, b) => b.localeCompare(a, "ru", { numeric: true }));  // upper floors on top
   $("home").replaceChildren(
-    ...p.warnings.map((w) => el("div", { className: "warning", textContent: w })), ...[presence(p), outage(p)].filter(Boolean), system(p), historyBox,
+    ...p.warnings.map((w) => el("div", { className: "warning", textContent: w })), ...[presence(p), outage(p)].filter(Boolean), system(p), ...[recent()].filter(Boolean), historyBox,
     ...order.flatMap((floor) => [el("h2", { textContent: floor || "Комнаты" }), el("div", { className: "rooms" }, floors.get(floor).map(tile))]),
-    p.rooms.length ? el("p", { className: "muted small", textContent: "Оранжевым отмечено то, что аддон включил бы сейчас. Нажмите на комнату, чтобы увидеть причины и поменять настройки." })
+    p.rooms.length ? el("p", { className: "muted small", textContent: "Оранжевым отмечено то, что должно греть по плану. Нажмите на комнату, чтобы увидеть причины и поменять настройки." })
       : el("div", { className: "panel" }, el("p", { textContent: "Комнат пока нет." }), el("button", { type: "button", className: "primary", textContent: "Добавить комнату", onclick: () => showRoom(null) })));
   renderHistory();
 }
@@ -328,7 +328,7 @@ async function save(settings, note) {
 // --- One room
 const EXTRA = [["on_below", "Включать при, °"], ["off_above", "Выключать при, °"], ["outdoor_max", "Только если на улице не теплее, °"],
   ["set_day", "Уставка днём, °"], ["set_night", "Уставка ночью, °"], ["set_cold", "Уставка в холодную ночь, °"], ["cold_below", "Холодная ночь: не теплее, °"]];
-const newDevice = () => ({ entity: "", kind: "heater", kw: 1, power: "", phase: "", keep: false, window: "", ...Object.fromEntries(EXTRA.map(([key]) => [key, null])) });
+const newDevice = () => ({ entity: "", kind: "heater", kw: 1, power: "", phase: "", control: true, keep: false, window: "", ...Object.fromEntries(EXTRA.map(([key]) => [key, null])) });
 const newRoom = () => ({ name: "", floor: "", priority: form.rooms.length + 1, target: 21, minimum: 18, night_boost: 0, primary: false, presence: false, occupied: true, sensors: [], thermostat: "", devices: [] });
 
 function stepper(room, key, title, step, low, high, show) {
@@ -374,7 +374,7 @@ async function showRoom(name) {
     el("div", { className: "fields" }, choice(device, "kind", "Что это", KINDS), field(device, "entity", "Чем включается", E), field(device, "kw", "Мощность, кВт")),
     el("details", {}, el("summary", { textContent: "Часы, пороги и уставки" }), el("div", { className: "fields" },
       field(device, "window", "Часы работы, пусто = ночной тариф", "text"), EXTRA.map(([key, title]) => field(device, key, title)),
-      flag(device, "keep", "Без света греть до последнего"), field(device, "power", "Счётчик мощности", E), choice(device, "phase", "Фаза", { "": "не знаю", a: "A", b: "B", c: "C" }))),
+      flag(device, "control", "Управлять"), flag(device, "keep", "Без света греть до последнего"), field(device, "power", "Счётчик мощности", E), choice(device, "phase", "Фаза", { "": "не знаю", a: "A", b: "B", c: "C" }))),
     el("button", { type: "button", textContent: "Убрать устройство", onclick: () => { room.devices.splice(i, 1); drawDevices(); } }))),
     el("button", { type: "button", textContent: "Добавить устройство", onclick: () => { room.devices.push(newDevice()); drawDevices(); } }));
   drawDevices();
@@ -406,9 +406,11 @@ const GENERAL = [
   ["Тариф", "tariff", [["night", "Ночной тариф", "text"], ["night_price", "Цена ночью"], ["day_price", "Цена днём"]]],
   ["Сеть", "grid", [["limit_kw", "Лимит, кВт"], ["margin_kw", "Запас до лимита, кВт"], ["phase_limit_kw", "Лимит на фазу, кВт"], ["power", "Потребление от сети", E],
     ["phase_a", "Фаза A", E], ["phase_b", "Фаза B", E], ["phase_c", "Фаза C (можно пусто)", E], ["status", "Есть ли сеть (on/off)", E], ["soc", "Заряд батареи", E]]],
-  ["Тепловой насос", "heat_pump", [["switch", "Включение", E], ["power", "Мощность", E], ["max_kw", "Максимум, кВт"], ["run_kw", "Обычно берёт, кВт"], ["eco_kw", "В экономии берёт, кВт"],
+  ["Тепловой насос", "heat_pump", [["switch", "Включение", E], ["power", "Мощность", E], ["max_kw", "Максимум, кВт"], ["run_kw", "Обычно берёт, кВт"], ["eco_kw", "В экономии берёт, кВт"], ["mode", "Режим насоса", E], ["eco_option", "Название экономного режима", "text"], ["run_option", "Обычный режим, если свой неизвестен", "text"],
     ["outlet", "Температура подачи", E], ["setpoint", "Уставка подачи", E], ["lag", "Не хватает, если подача ниже уставки на, °"], ["lag_min", "и это длится дольше, мин"]]],
-  ["Электрокотёл", "boiler", [["switches", "Выключатели, через запятую", E], ["power", "Мощность", E], ["stages_kw", "Мощность ступеней, кВт, через запятую"], ["night_below", "Ночью помогает ниже, °"], ["by_day", "Днём, если комната холоднее минимума", YES]]],
+  ["Электрокотёл", "boiler", [["switches", "Выключатели, через запятую", E], ["stage_switches", "Выключатели ступеней по порядку", E], ["power", "Мощность", E], ["stages_kw", "Мощность ступеней, кВт, через запятую"], ["night_below", "Ночью помогает ниже, °"], ["by_day", "Днём, если комната холоднее минимума", YES]]],
+  ["Чем управлять", "control", [["thermostats", "Термостаты", YES], ["heat_pump", "Тепловой насос", YES], ["boiler", "Электрокотёл", YES], ["banya", "Насос бани", YES],
+    ["manual_hours", "Ручные изменения не трогать, ч"]]],
   ["Батарея", "battery", [["power", "Мощность батареи (плюс = заряд)", E], ["load", "Нагрузка дома через инвертор", E], ["capacity_kwh", "Ёмкость, кВт·ч"],
     ["reserve", "Не разряжать ниже, %"], ["charged", "Считать заряженной от, %"]]],
   ["Отключения", "outage", [["schedule", "Отключение по графику сейчас (on/off)", E], ["returns", "Когда вернётся свет", E], ["next", "Следующее отключение", E],
@@ -444,17 +446,45 @@ async function upload(event, note) {
 
 // --- Log, refresh, tabs
 function renderLog() {
-  const when = (ts) => new Date(ts * 1000).toLocaleString("ru", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-  $("log").replaceChildren(data.log.length ? el("div", { className: "panel log" }, data.log.flatMap((r) => [
+  $("log").replaceChildren(el("h2", { textContent: "Действия" }), data.actions.length ? el("div", { className: "panel log" }, actionRows(data.actions)) : el("p", { className: "muted", textContent: "HeatAI ещё ничего не менял." }),
+    el("h2", { textContent: "Решения" }), data.log.length ? el("div", { className: "panel log" }, data.log.flatMap((r) => [
     el("span", { className: "muted", textContent: when(r.ts) }),
     el("span", {}, el("b", { textContent: `${r.what}: ${r.decision}` }), el("br"), el("span", { className: "muted small", textContent: r.reason }))]))
     : el("p", { className: "muted", textContent: "Решений пока не было." }));
+}
+// The main switch asks once more before it is turned on.
+let sure = 0;
+function renderControl() {
+  const button = $("control"), on = data.control, asking = !on && Date.now() < sure;
+  button.className = `toggle${on ? " on" : ""}`;
+  button.ariaChecked = String(on);
+  button.querySelector("span").textContent = asking ? "Точно включить управление?" : on ? "HeatAI управляет" : "Только наблюдение";
+}
+$("control").addEventListener("click", async () => {
+  if (!data) return;
+  if (!data.control && Date.now() >= sure) { sure = Date.now() + 5000; renderControl(); setTimeout(renderControl, 5100); return; }
+  sure = 0;
+  try {
+    const response = await fetch("api/control", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: !data.control }) });
+    if (!response.ok) throw new Error();
+    await refresh();
+  } catch { showError("Переключатель не сработал, попробуйте ещё раз."); }
+});
+const when = (ts) => new Date(ts * 1000).toLocaleString("ru", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const actionRows = (rows) => rows.flatMap((r) => [el("span", { className: "muted", textContent: when(r.ts) }),
+  el("span", {}, el("b", { textContent: `${r.what}: ${r.action}` }), " ", el("span", { className: `result${["отправлено", "выполнено", "готово"].includes(r.result) ? "" : " bad"}`, textContent: r.result }),
+    el("br"), el("span", { className: "muted small", textContent: capital(r.reason) }))]);
+function recent() {
+  if (!data.control && !data.actions.length) return null;
+  return el("div", { className: "panel recent" }, el("div", { className: "top" }, el("h3", { textContent: "Что сделал HeatAI" }),
+    el("button", { type: "button", textContent: "Весь журнал", onclick: () => document.querySelector("[data-tab=log]").click() })),
+    data.actions.length ? el("div", { className: "log" }, actionRows(data.actions.slice(0, 8))) : el("p", { className: "muted", textContent: "Пока ничего не менял." }));
 }
 function showError(text) { $("error").hidden = !text; $("error").textContent = text || ""; }
 async function refresh() {
   try {
     data = await (await fetch("api/status")).json();
-    showError(data.error); renderHome(); renderLog();
+    showError(data.error); renderControl(); renderHome(); renderLog();
   } catch { showError("Панель не получает данные от аддона."); }
 }
 document.querySelectorAll("nav button").forEach((button) => button.addEventListener("click", async () => {

@@ -1,4 +1,4 @@
-"""Heating add-on: reads Home Assistant every minute, plans, shows the plan. Controls nothing."""
+"""HeatAI: reads Home Assistant every minute, plans, shows the plan and, when control is enabled, carries it out."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from aiohttp import web
 
 import history
 from config import Invalid, Store
+from control import Controller, Target
 from engine import Memory, decisions, plan
 from ha import HAError, HomeAssistant
 
@@ -26,7 +27,7 @@ _LOGGER = logging.getLogger("heating")
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 STATIC = Path(__file__).parent / "static"
 INGRESS = {"172.30.32.2"}  # the Supervisor's ingress proxy; nothing else may open the panel
-INTERVAL = 60
+INTERVAL = int(os.environ.get("HEATING_DEV_INTERVAL", 60))
 KEEP_DAYS = 30
 HISTORY_AGE = 300
 
@@ -39,6 +40,7 @@ class Log:
         self.db = sqlite3.connect(path)
         self.db.execute("CREATE TABLE IF NOT EXISTS log (ts INTEGER, what TEXT, decision TEXT, reason TEXT)")
         self.db.execute("CREATE INDEX IF NOT EXISTS log_ts ON log (ts)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS actions (ts INTEGER, what TEXT, action TEXT, reason TEXT, result TEXT)")
         self.db.execute("DROP TABLE IF EXISTS temps")  # 0.2.0; the recorder's history is used instead
         # Many recorders leave out climate entities, so their states are kept here as well.
         self.db.execute("CREATE TABLE IF NOT EXISTS climate (ts INTEGER, entity TEXT, state TEXT, action TEXT, temp REAL)")
@@ -55,6 +57,16 @@ class Log:
         with self.db:
             self.db.executemany("INSERT INTO log VALUES (?, ?, ?, ?)", rows)
             self.db.execute("DELETE FROM log WHERE ts < ?", (ts - KEEP_DAYS * 86400,))
+
+    def action(self, ts: int, what: str, action: str, reason: str, result: str) -> None:
+        with self.db:
+            self.db.execute("INSERT INTO actions VALUES (?, ?, ?, ?, ?)", (ts, what, action, reason, result))
+            self.db.execute("DELETE FROM actions WHERE ts < ?", (ts - KEEP_DAYS * 86400,))
+        _LOGGER.info("%s: %s, %s (%s)", what, action, result, reason)
+
+    def actions(self, limit: int = 200) -> list[dict[str, Any]]:
+        rows = self.db.execute("SELECT ts, what, action, reason, result FROM actions ORDER BY ts DESC, rowid DESC LIMIT ?", (limit,))
+        return [dict(zip(("ts", "what", "action", "reason", "result"), row)) for row in rows]
 
     def record_climate(self, ts: int, entities: list[str], states: dict[str, dict[str, Any]]) -> None:
         rows = []
@@ -92,6 +104,11 @@ class App:
         self.store = Store(DATA / "settings.json", DATA / "options.json")
         self.log = Log(DATA / "heating.db")
         self.memory = Memory()
+        self.control_path = DATA / "control.json"
+        try:
+            self.controller = Controller(json.loads(self.control_path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            self.controller = Controller()
         self.ha: HomeAssistant | None = None
         self.zone: ZoneInfo | None = None
         self.states: dict[str, dict[str, Any]] = {}
@@ -113,6 +130,8 @@ class App:
                 self.result = plan(self.store.settings, self.states, datetime.now(self.zone), self.memory)
                 self.log.record(int(time.time()), decisions(self.result))
                 self.log.record_climate(int(time.time()), self.climates(), self.states)
+                if self.store.settings["control"]["enabled"]:
+                    await self.act()
                 self.error = None
             except HAError as err:
                 self.error = str(err)
@@ -120,6 +139,29 @@ class App:
             except Exception:  # the loop must survive one bad reading
                 self.error = "Ошибка расчёта, подробности в журнале аддона"
                 _LOGGER.exception("Planning failed")
+
+    async def send(self, target: Target, note: str = "отправлено") -> None:
+        try:
+            for domain, service, payload in target.calls:
+                await self.ha.call_service(domain, service, payload)
+            result = note
+        except HAError as err:
+            result = str(err)
+        self.log.action(int(time.time()), target.name, target.wish, target.reason, result)
+
+    def save_control(self) -> None:
+        temporary = self.control_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(self.controller.data, ensure_ascii=False), encoding="utf-8")
+        os.replace(temporary, self.control_path)
+
+    async def act(self) -> None:
+        orders, events = self.controller.step(self.store.settings, self.result, self.states, time.time())
+        for event in events:
+            self.log.action(int(time.time()), event["what"], event["action"], event["reason"], event["result"])
+        self.save_control()  # before sending: a crash must not make our own change look like somebody else's
+        # Off first: it frees power for what is switched on.
+        for target in sorted(orders, key=lambda t: t.wish != "выключить"):
+            await self.send(target)
 
     async def loop(self) -> None:
         while True:
@@ -132,11 +174,20 @@ class App:
             task = asyncio.create_task(self.loop())
             yield
             task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            if self.store.settings["control"]["enabled"]:
+                try:
+                    for target in self.controller.release(self.store.settings, await self.ha.states()):
+                        await self.send(target, "отправлено перед остановкой")
+                except HAError as err:
+                    _LOGGER.warning("Could not release the devices: %s", err)
 
     async def status(self, _: web.Request) -> web.Response:
         return web.json_response({
             "version": os.environ.get("HEATING_VERSION", "dev"), "error": self.error or self.store.error,
-            "plan": self.result, "banya": self.store.settings["banya"]["occupied"], "log": self.log.recent(),
+            "plan": self.result, "banya": self.store.settings["banya"]["occupied"], "log": self.log.recent(), "actions": self.log.actions(),
+            "control": self.store.settings["control"]["enabled"],
+            "manual": {e: t for e, t in self.controller.data["manual"].items() if t > time.time()},
         })
 
     async def get_history(self, request: web.Request) -> web.Response:
@@ -162,8 +213,24 @@ class App:
     async def get_settings(self, _: web.Request) -> web.Response:
         entities = [{"id": e, "name": (s.get("attributes") or {}).get("friendly_name", ""), "state": s.get("state")}
                     for e, s in sorted(self.states.items())
-                    if e.split(".")[0] in ("sensor", "climate", "switch", "binary_sensor", "number", "input_number", "calendar", "input_boolean")]
+                    if e.split(".")[0] in ("sensor", "climate", "switch", "binary_sensor", "number", "input_number", "calendar", "input_boolean", "select")]
         return web.json_response({"settings": self.store.settings, "entities": entities})
+
+    async def switch_control(self, request: web.Request) -> web.Response:
+        try:
+            enabled = (await request.json())["enabled"] is True
+        except (ValueError, KeyError, TypeError):
+            return web.json_response({"error": "Неверный запрос"}, status=400)
+        async with self.lock:
+            settings = copy.deepcopy(self.store.settings)
+            if settings["control"]["enabled"] != enabled:
+                settings["control"]["enabled"] = enabled
+                self.store.save(settings)
+                self.controller.reset()
+                self.save_control()
+                self.log.action(int(time.time()), "HeatAI", "управление включено" if enabled else "только наблюдение", "переключатель в панели", "готово")
+        await self.update()
+        return web.json_response({"ok": True})
 
     async def presence(self, request: web.Request) -> web.Response:
         """{"name": room, or "" for the bathhouse, "occupied": bool}. Changes only the add-on's own settings."""
@@ -212,6 +279,7 @@ def make_app() -> web.Application:
     app.router.add_get("/api/history", state.get_history)
     app.router.add_get("/api/settings", state.get_settings)
     app.router.add_post("/api/settings", state.save_settings)
+    app.router.add_post("/api/control", state.switch_control)
     app.router.add_post("/api/presence", state.presence)
     app.router.add_static("/static/", STATIC)
     return app
