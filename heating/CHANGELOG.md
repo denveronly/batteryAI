@@ -1,3 +1,6 @@
+## 0.8.3
+- The heaters' breaks and the mark of a frozen sensor survive a restart
+
 ## 0.8.2
 - Heaters: stopped when the room sensor has not moved in 1.5 hours of heating, and after 4 hours without a break,
   also during an outage. With a sensor silent for 4 hours, the warmer of the sensor and the thermostat counts

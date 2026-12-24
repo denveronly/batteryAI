@@ -110,10 +110,13 @@ class App:
             self.controller = Controller(json.loads(self.control_path.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             self.controller = Controller()
+        self.safety = ""
         self.values_path = DATA / "values.json"
         try:
-            self.memory.values = json.loads(self.values_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            saved = json.loads(self.values_path.read_text(encoding="utf-8"))
+            if "values" in saved:
+                self.memory = Memory(values=saved["values"], rest=saved["rest"], deaf=saved["deaf"])
+        except (OSError, ValueError, KeyError, TypeError):
             pass
         self.learn_path = DATA / "learn.json"
         try:
@@ -138,9 +141,12 @@ class App:
                 if self.zone is None:
                     self.zone = ZoneInfo(await self.ha.time_zone())
                 self.states = await self.ha.states()
-                if watch_values(self.store.settings, self.states, datetime.now(self.zone), self.memory.values):
-                    self.save(self.values_path, self.memory.values)
+                watch_values(self.store.settings, self.states, datetime.now(self.zone), self.memory.values)
                 self.result = plan(self.learner.applied(self.store.settings), self.states, datetime.now(self.zone), self.memory)
+                safety = {"values": self.memory.values, "rest": self.memory.rest, "deaf": self.memory.deaf}
+                if (text := json.dumps(safety)) != self.safety:  # what protects the heaters survives a restart
+                    self.save(self.values_path, safety)
+                    self.safety = text
                 self.log.record(int(time.time()), decisions(self.result))
                 if self.learner.observe(self.store.settings, self.states, time.time(), self.result["grid"]):
                     self.save(self.learn_path, self.learner.data)
@@ -316,7 +322,7 @@ class App:
             self.store.save(await request.json())
         except (Invalid, json.JSONDecodeError) as err:
             return web.json_response({"error": str(err)}, status=400)
-        self.memory = Memory(values=self.memory.values)
+        self.memory = Memory(values=self.memory.values, rest=self.memory.rest, deaf=self.memory.deaf)
         self.histories.clear()
         await self.update()
         return web.json_response({"settings": self.store.settings})
