@@ -1,3 +1,13 @@
+## 0.6.0
+- Learns how much power each device takes: from its own meter, or from the step of the house load when it alone is
+  switched. Reliable values replace the typed ones; both can be turned off
+- What stays unknown is tested: one device on for 7 minutes, only with the grid on, 3 kW to spare and no outage within
+  an hour, at most 4 times a day. The heat pump and the boiler are never tested
+- Learns the heat pump's usual power in its normal and economy modes
+- A floor thermostat without hvac_action is no longer counted as heating when it is warm enough
+- A person's change is respected even within the first minute after a command
+- Heaters that run to the last during an outage go off at the room's goal, not just below it
+
 ## 0.5.2
 - When control is switched on, electric heat that is already running is taken over and switched off if the plan does not need it
 - Without the grid, thermostats of rooms that are not main are never raised

@@ -254,5 +254,43 @@ def test_restart_is_not_a_manual_change():
     assert h.state("switch.kid") == "on" and not h.controller.data["manual"]
 
 
+def test_a_person_may_answer_within_the_first_minute():
+    h = House(now=DAY, kid=23, bed=23, office=23, out=8)
+    h.set("switch.kid", "on")
+    h.minute()
+    assert h.sent.count(("switch.kid", "выключить")) == 1
+    h.states["switch.kid"].update(state="on", last_changed=(h.now - timedelta(seconds=30)).isoformat())
+    h.minute(60)
+    assert h.state("switch.kid") == "on" and h.sent.count(("switch.kid", "выключить")) == 1
+
+
+def test_a_lost_command_is_still_repeated():
+    h = House(now=DAY, kid=23, bed=23, office=23, out=8)
+    h.states["switch.kid"].update(state="on", last_changed=(h.now - timedelta(hours=1)).isoformat())
+    h.deaf.add("switch.kid")
+    h.minute(5)
+    assert h.sent.count(("switch.kid", "выключить")) >= 2
+
+
+def test_kept_heater_runs_up_to_the_goal_without_the_grid():
+    h = House(kid=21.8, bed=22, office=20, out=8, soc=90)  # the goal is 22
+    h.set("switch.kid", "on")
+    h.set("binary_sensor.grid", "off")
+    h.set("sensor.grid", "unavailable")
+    h.minute(5)
+    assert h.state("switch.kid") == "on"
+    h.set("sensor.kid", 22.1)
+    h.minute(2)
+    assert h.state("switch.kid") == "off"
+
+
+def test_release_leaves_what_a_person_has_switched():
+    h = House(kid=20, out=8)
+    h.minute(3)
+    assert "switch.kid" in [t.entity for t in h.controller.release(h.settings, h.states)]
+    h.controller.data["manual"]["switch.kid"] = h.now.timestamp() + 3600
+    assert "switch.kid" not in [t.entity for t in h.controller.release(h.settings, h.states)]
+
+
 def test_control_is_off_by_default():
     assert validate({})["control"]["enabled"] is False

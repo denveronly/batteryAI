@@ -67,6 +67,21 @@ def is_on(states: States, entity: str) -> bool | None:
     return state == "on"
 
 
+FLOOR_LIKE = ("floor",)
+
+
+def running(states: States, device: dict[str, Any]) -> bool | None:
+    """Like is_on. A floor thermostat that does not tell whether it heats is judged by its temperatures."""
+    entity = device["entity"]
+    on = is_on(states, entity)
+    if on and device["kind"] in FLOOR_LIKE and entity.startswith("climate."):
+        attributes = states[entity].get("attributes") or {}
+        here, goal = attributes.get("current_temperature"), attributes.get("temperature")
+        if not attributes.get("hvac_action") and isinstance(here, (int, float)) and isinstance(goal, (int, float)):
+            return goal > here
+    return on
+
+
 def in_window(window: str, now: datetime) -> bool:
     start, end = ((int(p[:2]) * 60 + int(p[3:])) for p in window.split("-"))
     minute = now.hour * 60 + now.minute
@@ -178,10 +193,10 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
             warnings.append(f"{item['name']}: {note}, комната не учитывается")
         devices = []
         for device in item["devices"]:
-            running = is_on(states, device["entity"])
+            working = running(states, device)
             actual = kilowatts(states, device["power"]) if device["power"] else None
-            devices.append({**device, "running": running,
-                            "_now_kw": actual if actual is not None else (device["kw"] if running else 0.0)})
+            devices.append({**device, "running": working,
+                            "_now_kw": actual if actual is not None else (device["kw"] if working else 0.0)})
         rooms.append({
             "name": item["name"], "floor": item["floor"], "priority": item["priority"], "temperature": temperature,
             "note": note, "minimum": item["minimum"], "primary": item["primary"], "presence": item["presence"],
@@ -404,7 +419,7 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
                 protected = True
                 if power["out"]:
                     why = "батарея почти пуста"
-                elif demand or room["critical"]:
+                elif demand or room["critical"] or device["running"] and temperature < room["goal"]:
                     want, why = True, "нет света, эту комнату греем до последнего"
             elif not grid_on:
                 why = "нет света" if outage else "неизвестно, есть ли сеть"

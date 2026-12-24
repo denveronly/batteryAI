@@ -42,6 +42,14 @@ Open the panel, Settings. Add rooms, or load a settings file.
 The add-on option `import_settings` may hold the same JSON; it is used only while there are no rooms. Settings are in `/data/settings.json`
 and are part of Home Assistant backups. Decision changes are kept for 30 days in the log.
 
+## Learning the power of devices
+
+The power of each device is needed to stay below the grid limit and to estimate the battery. A device with a
+meter is read. For the others HeatAI takes the step of the house load when only that device is switched. What
+stays unknown is tested for 7 minutes, with the grid on, 3 kW to spare and no outage within an hour, at most
+4 times a day. The heat pump and the boiler are never tested. The panel shows each value and how sure it is.
+Turn the tests off in Settings, or untick "Брать измеренную мощность" for a device to use the typed value.
+
 ## Before turning control on
 
 Disable other automations that heat the same rooms, or the two will undo each other. Keep the safety ones,

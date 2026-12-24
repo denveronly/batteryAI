@@ -9,6 +9,7 @@ Principles:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from engine import States
@@ -138,6 +139,16 @@ def targets(settings: dict[str, Any], plan: dict[str, Any], states: States, kept
 TITLES = {"water_floor": "водяной пол", "ac": "кондиционер", "floor": "электрический пол", "heater": "обогреватель"}
 
 
+def _changed_after(states: States, entity: str, ts: float) -> bool:
+    """The device took our order and somebody turned it back before we looked: its state is younger than the order.
+    Only for what shows its wish as the state; a thermostat's setpoint is an attribute."""
+    try:
+        changed = datetime.fromisoformat(str((states.get(entity) or {}).get("last_changed")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return False
+    return not entity.startswith("climate.") and changed > ts + 1
+
+
 class Controller:
     """Remembers what was ordered. `data` is stored between restarts."""
 
@@ -162,7 +173,19 @@ class Controller:
         if rules["banya"] and (states.get(settings["banya"]["pump"]) or {}).get("state") == "on" and "banya" not in started:
             started.append("banya")
 
-    def step(self, settings: dict[str, Any], plan: dict[str, Any], states: States, ts: float) -> tuple[list[Target], list[dict[str, str]]]:
+    def _with_test(self, wanted: list[Target], test: dict[str, Any], states: States) -> list[Target]:
+        """The tested device is held on; everything else follows the plan."""
+        entity, why = test["entity"], "проверка: измеряем мощность"
+        title = f"{test['room']}, {TITLES[test['kind']]}"
+        target = _switch(title, entity, True, states, why) if test["level"] is None else \
+            _temperature(title, entity, test["level"], FLOOR_MAX, states, why)
+        started = self.data["kept"].setdefault("started", [])
+        if entity not in started:
+            started.append(entity)  # so it is brought back even if the room's sensor is lost meanwhile
+        return [t for t in wanted if t.entity != entity] + ([target] if target else [])
+
+    def step(self, settings: dict[str, Any], plan: dict[str, Any], states: States, ts: float,
+             test: dict[str, Any] | None = None) -> tuple[list[Target], list[dict[str, str]]]:
         """Returns what to send now and events for the log."""
         if not self.data["on"]:
             self.data.update(orders={}, manual={}, on=True)
@@ -180,6 +203,9 @@ class Controller:
             kept["pump_mode"] = mode  # the person's own mode, to return to after economy
 
         wanted = targets(settings, plan, states, kept)
+        if test:
+            wanted = self._with_test(wanted, test, states)
+        kept["testing"] = test["entity"] if test and test["level"] is not None else None
         started = kept.setdefault("started", [])
         pulses = settings["banya"]["pump"]
         for target in wanted:
@@ -203,7 +229,7 @@ class Controller:
                         order["ok"] = True
                         events.append({"what": target.name, "action": target.wish, "reason": target.reason, "result": "выполнено"})
                     continue
-                if order["ok"]:
+                if order["ok"] or _changed_after(states, entity, order["ts"]):
                     hours = settings["control"]["manual_hours"]
                     manual[entity] = ts + hours * 3600
                     orders.pop(entity)
@@ -241,10 +267,15 @@ class Controller:
         out = []
         electric = {*settings["boiler"]["switches"],
                     *(d["entity"] for r in settings["rooms"] for d in r["devices"] if d["kind"] in ("ac", "heater"))}
-        for entity in electric.intersection(self.data["kept"].get("started", [])):
+        names = {e: "Котёл" for e in settings["boiler"]["switches"]}
+        names.update({d["entity"]: f"{r['name']}, {TITLES[d['kind']]}" for r in settings["rooms"] for d in r["devices"]})
+        for entity in electric.intersection(self.data["kept"].get("started", [])) - set(self.data["manual"]):
             state = (states.get(entity) or {}).get("state")
             if entity.startswith("switch.") and state == "on":
-                out.append(_switch(entity, entity, False, states, "HeatAI остановлен"))
+                out.append(_switch(names[entity], entity, False, states, "HeatAI остановлен"))
             elif entity.startswith("climate.") and state == "heat":
-                out.append(Target(entity, entity, "выключить", False, [("climate", "turn_off", {"entity_id": entity})], "HeatAI остановлен"))
+                out.append(Target(names[entity], entity, "выключить", False, [("climate", "turn_off", {"entity_id": entity})], "HeatAI остановлен"))
+        if self.data["kept"].get("testing"):
+            target = _temperature(names.get(self.data["kept"]["testing"], "Пол"), self.data["kept"]["testing"], FLOOR_OFF, FLOOR_MAX, states, "HeatAI остановлен")
+            out += [target] if target else []
         return out

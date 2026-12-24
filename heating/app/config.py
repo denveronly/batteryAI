@@ -45,6 +45,8 @@ DEFAULTS: dict[str, Any] = {
     "banya": {"pump": "", "below": -3.0, "on_min": 5, "off_min": 15, "occupied": False},
     # Nothing is ever switched while enabled is false.
     "control": {"enabled": False, "thermostats": True, "heat_pump": True, "boiler": False, "banya": False, "manual_hours": 2.0},
+    # Measured power replaces the typed one; tests switch an unknown device on for a few minutes.
+    "learn": {"apply": True, "tests": True},
     "ramp_min": 5,               # electric heaters are switched on one at a time, this far apart
     "rooms_at_once": 2,          # rooms heated together while the heat pump is short of capacity
     "hysteresis": 0.4,
@@ -64,6 +66,7 @@ ROOM: dict[str, Any] = {
 DEVICE: dict[str, Any] = {
     "entity": "", "kind": "heater", "kw": 1.0, "power": "", "phase": "",
     "control": True,                         # false: only shown, never switched
+    "learn": True,                           # false: the typed power is used, not the measured one
     "keep": False,                           # runs on battery to the last during an outage
     "window": "",                            # allowed hours; empty = the night tariff
     "on_below": None, "off_above": None,     # own room temperature thresholds instead of the room's goal
@@ -147,6 +150,7 @@ def validate(raw: Any) -> dict[str, Any]:
     for key in ("enabled", "thermostats", "heat_pump", "boiler", "banya"):
         control[key] = _flag(control[key])
     control["manual_hours"] = _number(control["manual_hours"], "Уступать ручным изменениям", 0, 48)
+    s["learn"] = {key: _flag(value) for key, value in s["learn"].items()}
     boiler["stage_switches"] = _entities(boiler["stage_switches"], "Ступени котла")
     boiler["power"] = _entity(boiler["power"], "Котёл")
     stages = boiler["stages_kw"]
@@ -215,6 +219,7 @@ def validate(raw: Any) -> dict[str, Any]:
             device["power"] = _entity(device["power"], f"{name}: счётчик")
             if device["phase"] not in ("", "a", "b", "c"):
                 raise Invalid(f"{name}: фаза a, b, c или пусто")
+            device["learn"] = _flag(device["learn"])
             device["keep"], device["control"] = _flag(device["keep"]), _flag(device["control"])
             device["window"] = str(device["window"] or "").replace(" ", "")
             if device["window"] and not WINDOW.match(device["window"]):

@@ -20,6 +20,7 @@ from aiohttp import web
 import history
 from config import Invalid, Store
 from control import Controller, Target
+from learn import Learner
 from engine import Memory, decisions, plan
 from ha import HAError, HomeAssistant
 
@@ -109,6 +110,11 @@ class App:
             self.controller = Controller(json.loads(self.control_path.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             self.controller = Controller()
+        self.learn_path = DATA / "learn.json"
+        try:
+            self.learner = Learner(json.loads(self.learn_path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            self.learner = Learner()
         self.ha: HomeAssistant | None = None
         self.zone: ZoneInfo | None = None
         self.states: dict[str, dict[str, Any]] = {}
@@ -127,8 +133,10 @@ class App:
                 if self.zone is None:
                     self.zone = ZoneInfo(await self.ha.time_zone())
                 self.states = await self.ha.states()
-                self.result = plan(self.store.settings, self.states, datetime.now(self.zone), self.memory)
+                self.result = plan(self.learner.applied(self.store.settings), self.states, datetime.now(self.zone), self.memory)
                 self.log.record(int(time.time()), decisions(self.result))
+                if self.learner.observe(self.store.settings, self.states, time.time(), self.result["grid"]):
+                    self.save(self.learn_path, self.learner.data)
                 self.log.record_climate(int(time.time()), self.climates(), self.states)
                 if self.store.settings["control"]["enabled"]:
                     await self.act()
@@ -157,13 +165,21 @@ class App:
         for target in self.controller.release(self.store.settings, states):
             await self.send(target, note)
 
+    @staticmethod
+    def save(path: Path, data: dict[str, Any]) -> None:
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(temporary, path)
+
     def save_control(self) -> None:
-        temporary = self.control_path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(self.controller.data, ensure_ascii=False), encoding="utf-8")
-        os.replace(temporary, self.control_path)
+        self.save(self.control_path, self.controller.data)
 
     async def act(self) -> None:
-        orders, events = self.controller.step(self.store.settings, self.result, self.states, time.time())
+        before = self.learner.test
+        test = self.learner.next_test(self.store.settings, self.result, self.states, datetime.now(self.zone), self.controller.data["manual"])
+        if test and test is not before:
+            self.save(self.learn_path, self.learner.data)  # the tests of the day are counted across restarts
+        orders, events = self.controller.step(self.store.settings, self.result, self.states, time.time(), test)
         for event in events:
             self.log.action(int(time.time()), event["what"], event["action"], event["reason"], event["result"])
         self.save_control()  # before sending: a crash must not make our own change look like somebody else's
@@ -194,6 +210,7 @@ class App:
             "version": os.environ.get("HEATING_VERSION", "dev"), "error": self.error or self.store.error,
             "plan": self.result, "banya": self.store.settings["banya"]["occupied"], "log": self.log.recent(), "actions": self.log.actions(),
             "control": self.store.settings["control"]["enabled"],
+            "learned": self.learner.report(self.store.settings),
             "manual": {e: t for e, t in self.controller.data["manual"].items() if t > time.time()},
         })
 
