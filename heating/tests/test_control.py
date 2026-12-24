@@ -194,5 +194,65 @@ def test_boiler_may_click_its_stages_itself():
     assert not [e for e in h.events if "Котёл" in e["what"] and e["result"] == "изменено не HeatAI"]
 
 
+def test_switching_on_takes_over_what_already_runs():
+    h = House(now=DAY, kid=23, bed=23, office=23, out=8)
+    office = h.settings["rooms"][-1]
+    office["devices"].append({"entity": "climate.ac", "kind": "ac", "kw": 1.5})
+    h.settings = validate(h.settings)
+    h.states["climate.ac"] = {"state": "heat", "attributes": {}}
+    acs = ["climate.ac"]
+    for entity in ("switch.kid", "switch.boiler", "switch.banya"):
+        h.states.setdefault(entity, {"attributes": {}})["state"] = "on"
+    h.settings["banya"]["pump"] = "switch.banya"
+    h.settings["control"]["banya"] = True
+    for entity in acs:
+        h.set(entity, "heat")
+    h.minute()
+    for entity in ("switch.kid", "switch.boiler", "switch.banya", *acs):
+        assert (entity, "выключить") in h.sent, entity
+    assert not h.controller.data["manual"]
+
+
+def test_battery_shedding_without_schedule_goes_step_by_step():
+    h = House(kid=20, bed=20, office=17, out=2, soc=95)
+    h.settings["battery"].update(capacity_kwh=72, reserve=20)
+    h.set("binary_sensor.grid", "off")
+    h.set("sensor.grid", "unavailable")
+    h.set("binary_sensor.emergency", "on")
+    levels = []
+    for soc in range(95, 15, -1):
+        h.set("sensor.soc", soc)
+        levels.append(h.minute(3)["power"]["level"])
+        if soc == 25:
+            assert h.state("switch.kid") == "on"  # a primary room's heater runs to the last
+    assert levels == sorted(levels) and levels[-1] == 3
+    assert h.state("switch.hp") == "off" and h.state("switch.kid") == "off"
+
+
+def test_outage_does_not_raise_a_room_that_is_not_main():
+    h = House(kid=20, bed=20, office=19, out=8, soc=95)
+    next(r for r in h.settings["rooms"] if r["name"] == "Office")["occupied"] = True
+    h.set("sensor.returns", (h.now + timedelta(hours=1)).isoformat())
+    h.set("binary_sensor.grid", "off")
+    h.set("sensor.grid", "unavailable")
+    result = h.minute(3)
+    assert result["power"]["level"] == 0
+    rooms = {r["name"]: r for r in result["rooms"]}
+    kid, office = rooms["Kid"]["thermostat"], rooms["Office"]["thermostat"]
+    assert kid["want"] == rooms["Kid"]["goal"] and "не догреваем" in office["reason"]
+    assert not [s for s in h.sent if s[0] == office["entity"]]
+
+
+def test_restart_is_not_a_manual_change():
+    h = House(kid=20, out=8)
+    h.minute(3)
+    for target in h.controller.release(h.settings, h.states):
+        h.set(target.entity, "off")
+    assert h.state("switch.kid") == "off"
+    h.controller = Controller(h.controller.data)
+    h.minute(2)
+    assert h.state("switch.kid") == "on" and not h.controller.data["manual"]
+
+
 def test_control_is_off_by_default():
     assert validate({})["control"]["enabled"] is False

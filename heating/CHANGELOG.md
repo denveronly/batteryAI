@@ -1,3 +1,8 @@
+## 0.5.2
+- When control is switched on, electric heat that is already running is taken over and switched off if the plan does not need it
+- Without the grid, thermostats of rooms that are not main are never raised
+- Switching control off also switches off the electric heat HeatAI looks after; a restart is not taken for a manual change
+
 ## 0.5.1
 - A margin for a late return of the grid; boiler stages that click by themselves are not taken for a manual change
 

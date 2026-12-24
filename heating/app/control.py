@@ -142,14 +142,31 @@ class Controller:
     """Remembers what was ordered. `data` is stored between restarts."""
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
-        self.data = {"kept": {}, "orders": {}, "manual": {}, "outage": False, **(data or {})}
+        # Orders do not survive a restart: what happened to the devices meanwhile is nobody's choice.
+        self.data = {"kept": {}, "manual": {}, "outage": False, "on": False, **(data or {}), "orders": {}}
 
-    def reset(self) -> None:
-        """Control was switched off or on: old orders say nothing about who changed what."""
-        self.data.update(orders={}, manual={})
+    def pause(self) -> bool:
+        """Control is off. The next step() starts anew. True if it was on until now."""
+        was, self.data["on"] = self.data["on"], False
+        return was
+
+    def _adopt(self, settings: dict[str, Any], states: States) -> None:
+        """Control has just been switched on: heat left on by whatever ruled before is ours to switch off."""
+        started = self.data["kept"].setdefault("started", [])
+        rules = settings["control"]
+        heat = {*(settings["boiler"]["switches"] if rules["boiler"] else []),
+                *(d["entity"] for r in settings["rooms"] for d in r["devices"] if d["control"] and d["kind"] in ("ac", "heater"))}
+        for entity in sorted(heat):
+            if (states.get(entity) or {}).get("state") in ("on", "heat") and entity not in started:
+                started.append(entity)
+        if rules["banya"] and (states.get(settings["banya"]["pump"]) or {}).get("state") == "on" and "banya" not in started:
+            started.append("banya")
 
     def step(self, settings: dict[str, Any], plan: dict[str, Any], states: States, ts: float) -> tuple[list[Target], list[dict[str, str]]]:
         """Returns what to send now and events for the log."""
+        if not self.data["on"]:
+            self.data.update(orders={}, manual={}, on=True)
+            self._adopt(settings, states)
         kept, orders, manual = self.data["kept"], self.data["orders"], self.data["manual"]
         events: list[dict[str, str]] = []
         send: list[Target] = []

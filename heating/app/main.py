@@ -132,6 +132,9 @@ class App:
                 self.log.record_climate(int(time.time()), self.climates(), self.states)
                 if self.store.settings["control"]["enabled"]:
                     await self.act()
+                elif self.controller.pause():
+                    self.save_control()
+                    await self.release(self.states, "отправлено, управление выключено")
                 self.error = None
             except HAError as err:
                 self.error = str(err)
@@ -148,6 +151,11 @@ class App:
         except HAError as err:
             result = str(err)
         self.log.action(int(time.time()), target.name, target.wish, target.reason, result)
+
+    async def release(self, states: dict[str, dict[str, Any]], note: str) -> None:
+        """Electric heat started here is not left on when nobody looks after it."""
+        for target in self.controller.release(self.store.settings, states):
+            await self.send(target, note)
 
     def save_control(self) -> None:
         temporary = self.control_path.with_suffix(".tmp")
@@ -177,8 +185,7 @@ class App:
             await asyncio.gather(task, return_exceptions=True)
             if self.store.settings["control"]["enabled"]:
                 try:
-                    for target in self.controller.release(self.store.settings, await self.ha.states()):
-                        await self.send(target, "отправлено перед остановкой")
+                    await self.release(await self.ha.states(), "отправлено перед остановкой")
                 except HAError as err:
                     _LOGGER.warning("Could not release the devices: %s", err)
 
@@ -226,8 +233,6 @@ class App:
             if settings["control"]["enabled"] != enabled:
                 settings["control"]["enabled"] = enabled
                 self.store.save(settings)
-                self.controller.reset()
-                self.save_control()
                 self.log.action(int(time.time()), "HeatAI", "управление включено" if enabled else "только наблюдение", "переключатель в панели", "готово")
         await self.update()
         return web.json_response({"ok": True})

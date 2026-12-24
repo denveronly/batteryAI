@@ -295,6 +295,10 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
             if isinstance(here, (int, float)) and here >= want:
                 want = min(here + 1, want + LIFT_MAX)
                 reason += "; у самого термостата теплее, поэтому уставка выше"
+        setpoint_now = attributes.get("temperature")
+        if (outage and want is not None and isinstance(setpoint_now, (int, float)) and want > setpoint_now
+                and not any(r["primary"] or r["critical"] for r in members)):
+            want, reason = setpoint_now, "нет света: не догреваем, держим как было"
         for room in members:
             room["thermostat"] = {
                 "entity": entity, "setpoint": attributes.get("temperature"), "want": want, "reason": reason,
