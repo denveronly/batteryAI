@@ -1,0 +1,227 @@
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "app"))
+from config import Invalid, validate  # noqa: E402
+from engine import Memory, in_window, plan  # noqa: E402
+
+TZ = timezone(timedelta(hours=2))
+NIGHT, DAY = datetime(2026, 1, 15, 1, 0, tzinfo=TZ), datetime(2026, 1, 15, 14, 0, tzinfo=TZ)
+
+
+def room(name, priority, **extra):
+    key = name.lower()
+    return {"name": name, "priority": priority, "target": 22, "minimum": 18, "sensors": [f"sensor.{key}"],
+            "thermostat": f"climate.{key}",
+            "devices": [{"entity": f"switch.{key}", "kind": "heater", "kw": 2}], **extra}
+
+
+def settings(**extra):
+    return validate({
+        "tariff": {"night": "23:30-07:30"},
+        "grid": {"power": "sensor.grid", "status": "binary_sensor.grid", "soc": "sensor.soc", "limit_kw": 30, "margin_kw": 1},
+        "outdoor": ["sensor.out"],
+        "heat_pump": {"switch": "switch.hp", "power": "sensor.hp", "max_kw": 8, "outlet": "sensor.outlet", "setpoint": "number.hp"},
+        "boiler": {"switches": ["switch.boiler"], "stage_kw": 7, "stages": 3},
+        "rooms": [room("Kid", 1), room("Bed", 2), room("Office", 3)], **extra})
+
+
+def world(now, grid=10000, out=0, soc=90, up="on", **temps):
+    values = {"sensor.grid": grid, "binary_sensor.grid": up, "sensor.soc": soc, "sensor.out": out, "switch.hp": "on",
+              "sensor.hp": 6000, "sensor.outlet": 50, "number.hp": 52, "switch.boiler": "off"}
+    for name in ("kid", "bed", "office"):
+        values[f"sensor.{name}"] = temps.get(name, 23)
+        values[f"switch.{name}"] = "off"
+    states = {k: {"state": str(v), "attributes": {}, "last_updated": now.isoformat()} for k, v in values.items()}
+    for name in ("kid", "bed", "office"):
+        states[f"climate.{name}"] = {"state": "heat", "attributes": {"temperature": 20}, "last_updated": now.isoformat()}
+    return states
+
+
+def run(now, s=None, memory=None, **kw):
+    return plan(s or settings(), world(now, **kw), now, memory or Memory())
+
+
+def by_name(result):
+    return {r["name"]: r for r in result["rooms"]}
+
+
+def test_window_over_midnight():
+    assert in_window("23:30-07:30", NIGHT) and not in_window("23:30-07:30", DAY)
+    assert not in_window("23:30-07:30", NIGHT.replace(hour=7, minute=30))
+
+
+def test_mild_weather_all_rooms_heat_and_boiler_stays_off():
+    result = run(DAY, kid=20, bed=20, office=20)
+    assert [r["thermostat"]["want"] for r in result["rooms"]] == [22, 22, 22]
+    assert result["boiler"]["stages"] == 0
+    assert not any(r["devices"][0]["want"] for r in result["rooms"])  # expensive tariff
+
+
+def test_frost_serves_rooms_by_priority():
+    rooms = by_name(run(NIGHT, out=-12, kid=20, bed=20, office=20))
+    assert (rooms["Kid"]["thermostat"]["want"], rooms["Bed"]["thermostat"]["want"]) == (22, 22)
+    assert rooms["Office"]["thermostat"]["want"] == 18
+
+
+def test_room_below_minimum_jumps_the_queue_in_frost():
+    rooms = by_name(run(DAY, settings(rooms_at_once=1), out=-12, kid=20, bed=20, office=15))
+    assert rooms["Office"]["thermostat"]["want"] == 22
+    assert rooms["Kid"]["thermostat"]["want"] == 18
+
+
+def test_next_room_gets_heat_when_the_first_is_warm():
+    rooms = by_name(run(NIGHT, settings(rooms_at_once=1), out=-12, kid=22.5, bed=20, office=20))
+    assert rooms["Bed"]["thermostat"]["want"] == 22 and rooms["Office"]["thermostat"]["want"] == 18
+
+
+def test_boiler_by_day_only_below_minimum():
+    assert run(DAY, out=-12, kid=20)["boiler"]["stages"] == 0
+    assert run(DAY, out=-12, kid=16)["boiler"]["stages"] == 2  # 29 - (10-6) - 8 = 17 kW free: two stages of 7
+
+
+def test_grid_limit_cuts_less_important_rooms_first():
+    # 29 - (23.5-6) house - 8 pump = 3.5 kW free: one 2 kW heater and the spare for restarting
+    rooms = by_name(run(NIGHT, grid=23500, kid=20, bed=20, office=20))
+    assert [rooms[n]["devices"][0]["want"] for n in ("Kid", "Bed", "Office")] == [True, False, False]
+    assert "лимит" in rooms["Bed"]["devices"][0]["reason"]
+
+
+def test_plan_never_exceeds_the_limit_with_optional_loads():
+    for grid in range(6000, 30000, 1500):
+        result = run(NIGHT, grid=grid, out=-15, kid=15, bed=15, office=15)
+        base = grid / 1000 - 6 + 8
+        assert result["planned_kw"] <= max(29, base) + 1e-6
+
+
+def test_missing_meter_is_not_zero():
+    states = world(NIGHT, kid=15, out=-12)
+    states["sensor.grid"]["state"] = "unavailable"
+    result = plan(settings(), states, NIGHT, Memory())
+    assert result["boiler"]["stages"] == 0 and not by_name(result)["Kid"]["devices"][0]["want"]
+
+
+def test_phase_limit_blocks_only_the_loaded_phase():
+    s = settings(rooms=[room("Kid", 1, devices=[{"entity": "switch.kid", "kw": 2, "phase": "a"}]),
+                        room("Bed", 2, devices=[{"entity": "switch.bed", "kw": 2, "phase": "b"}])])
+    s["grid"].update(phase_a="sensor.a", phase_b="sensor.b", phase_limit_kw=12)
+    states = world(NIGHT, grid=18000, kid=20, bed=20)
+    states["sensor.a"] = {"state": "11000", "attributes": {}}
+    states["sensor.b"] = {"state": "4000", "attributes": {}}
+    result = plan(s, states, NIGHT, Memory())
+    assert result["phases"]["c"] == 3
+    rooms = by_name(result)
+    assert not rooms["Kid"]["devices"][0]["want"] and rooms["Bed"]["devices"][0]["want"]
+
+
+@pytest.mark.parametrize("soc,want", [(90, "on"), (60, "eco"), (30, "off")])
+def test_outage(soc, want):
+    result = run(NIGHT, up="off", soc=soc, out=-12, kid=15)
+    assert result["heat_pump"]["want"] == want
+    assert result["boiler"]["stages"] == 0 and not any(d["want"] for r in result["rooms"] for d in r["devices"])
+
+
+def test_room_without_fresh_temperature_is_left_alone():
+    states = world(NIGHT)
+    states["sensor.kid"]["last_updated"] = (NIGHT - timedelta(hours=12)).isoformat()
+    kid = by_name(plan(settings(), states, NIGHT, Memory()))["Kid"]
+    assert kid["temperature"] is None and kid["thermostat"]["want"] is None and not kid["devices"][0]["want"]
+
+
+def test_hysteresis_and_minimum_time():
+    memory, s = Memory(), settings()
+    assert by_name(run(NIGHT, s, memory, kid=21.8))["Kid"]["demand"] is False
+    assert by_name(run(NIGHT, s, memory, kid=21.5))["Kid"]["demand"] is True
+    later = NIGHT + timedelta(minutes=1)
+    kid = by_name(run(later, s, memory, kid=21.8))["Kid"]
+    assert kid["demand"] and not kid["devices"][0]["want"]  # still needs heat, too soon to switch on
+    assert by_name(run(NIGHT + timedelta(minutes=11), s, memory, kid=21.8))["Kid"]["devices"][0]["want"]
+
+
+def test_unreachable_heat_pump_counts_as_shortage():
+    states = world(NIGHT, kid=20)
+    states["switch.hp"]["state"] = "unavailable"
+    assert plan(settings(), states, NIGHT, Memory())["short"]
+
+
+@pytest.mark.parametrize("bad", [
+    {"tariff": {"night": "ночью"}}, {"rooms": [{"name": ""}]}, {"rooms": [{"name": "A"}, {"name": "A"}]},
+    {"rooms": [{"name": "A", "target": 18, "minimum": 20}]}, {"grid": {"limit_kw": "много"}},
+    {"rooms": [{"name": "A", "devices": [{"entity": "switch.x"}, {"entity": "switch.x"}]}]},
+])
+def test_bad_settings_are_refused(bad):
+    with pytest.raises(Invalid):
+        validate(bad)
+
+
+def shared():
+    """Two rooms on one thermostat that stands in Bed."""
+    return settings(rooms=[room("Kid", 1, thermostat="climate.bed"), room("Bed", 2), room("Office", 3)])
+
+
+def test_shared_thermostat_heats_for_the_cold_room():
+    states = world(DAY, kid=20, bed=22.5)
+    states["climate.bed"]["attributes"]["current_temperature"] = 22.5
+    rooms = by_name(plan(shared(), states, DAY, Memory()))
+    assert rooms["Kid"]["thermostat"]["want"] == rooms["Bed"]["thermostat"]["want"] == 23.5
+    assert rooms["Kid"]["thermostat"]["shared"] == ["Bed"]
+
+
+def test_shared_thermostat_counts_once_in_the_queue():
+    rooms = by_name(run(NIGHT, settings(rooms=shared()["rooms"], rooms_at_once=2), out=-12, kid=20, bed=20, office=20))
+    assert rooms["Office"]["thermostat"]["want"] == 22
+
+
+def one(**device):
+    return settings(rooms=[room("Kid", 1, devices=[{"entity": "switch.kid", "kw": 0.4, **device}])])
+
+
+def test_own_thresholds_and_hours_replace_the_night_tariff():
+    s, memory = one(on_below=21.2, off_above=23, window="18:00-08:00"), Memory()
+    evening = DAY.replace(hour=19)
+    want = lambda at, t: by_name(run(at, s, memory, kid=t))["Kid"]["devices"][0]["want"]  # noqa: E731
+    assert want(evening, 21.2) and want(evening + timedelta(minutes=20), 22.5)
+    assert not want(evening + timedelta(minutes=40), 23)
+    assert want(evening + timedelta(minutes=60), 21)
+    assert not want(DAY.replace(day=16, hour=8), 21)  # switched off when its hours end
+
+
+def test_floor_setpoints_follow_the_weather():
+    s = one(kind="floor", set_day=23, set_night=28, set_cold=34, cold_below=6)
+    floor = lambda at, out, t=22: by_name(run(at, s, out=out, kid=t))["Kid"]["devices"][0]  # noqa: E731
+    assert (floor(NIGHT, 8)["want"], floor(NIGHT, 8)["setpoint"], floor(NIGHT, 2)["setpoint"]) == (True, 28, 34)
+    assert (floor(DAY, 2)["want"], floor(DAY, 2)["setpoint"]) == (False, 23)
+    assert not floor(NIGHT, 2, 23.5)["want"]
+
+
+def test_water_floor_runs_by_day_and_waits_in_frost():
+    s = settings(rooms_at_once=1, rooms=[room("Kid", 1), room("Bed", 2, devices=[
+        {"entity": "switch.bed", "kind": "water_floor", "kw": 0, "on_below": 21, "off_above": 23}])])
+    assert by_name(run(DAY, s, kid=20, bed=20))["Bed"]["devices"][0]["want"]
+    assert not by_name(run(DAY, s, out=-12, kid=20, bed=20))["Bed"]["devices"][0]["want"]
+
+
+def test_heater_only_below_outdoor_temperature():
+    s = one(outdoor_max=12)
+    assert by_name(run(NIGHT, s, out=10, kid=20))["Kid"]["devices"][0]["want"]
+    assert not by_name(run(NIGHT, s, out=14, kid=20))["Kid"]["devices"][0]["want"]
+
+
+def test_boiler_helps_on_cold_nights():
+    assert run(NIGHT, out=4, kid=20)["boiler"]["stages"] == 1
+    assert run(NIGHT, out=7, kid=20)["boiler"]["stages"] == 0
+    assert run(DAY, out=4, kid=20)["boiler"]["stages"] == 0
+
+
+def test_unreachable_device_reserves_no_power():
+    states = world(NIGHT, kid=15)
+    states["switch.kid"]["state"] = "unavailable"
+    device = by_name(plan(settings(), states, NIGHT, Memory()))["Kid"]["devices"][0]
+    assert not device["want"] and "связи" in device["reason"]
+
+
+def test_empty_settings_work():
+    assert plan(validate({}), {}, NIGHT, Memory())["rooms"] == []

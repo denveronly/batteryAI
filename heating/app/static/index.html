@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Отопление</title>
+<link rel="stylesheet" href="static/style.css">
+</head>
+<body>
+<header>
+  <h1>Отопление</h1>
+  <span class="badge">только наблюдение</span>
+  <nav><button data-tab="plan" class="on">План</button><button data-tab="log">Журнал</button><button data-tab="settings">Настройки</button></nav>
+</header>
+<p class="hint">Аддон показывает, что он сделал бы, и ничего не включает.</p>
+<div id="error" class="error" hidden></div>
+<main>
+  <section id="plan"></section>
+  <section id="log" hidden></section>
+  <section id="settings" hidden></section>
+</main>
+<datalist id="entities"></datalist>
+<script src="static/app.js"></script>
+</body>
+</html>
