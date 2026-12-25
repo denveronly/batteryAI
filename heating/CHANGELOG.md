@@ -1,3 +1,7 @@
+## 0.8.6
+- The boiler is never shown as working without the grid, and its relay is called a relay: whether it heats is up to
+  its own thermostat
+
 ## 0.8.5
 - A running boiler without a power reading is no longer counted twice in the grid limit
 - What the limit has switched off rests for 15 minutes, so floors are not switched to and fro

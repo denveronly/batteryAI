@@ -93,7 +93,7 @@ function system(p) {
       pump && fact("pump", "Тепловой насос", { on: "Работать", eco: "Экономить", off: "Выключить" }[pump.want],
         `${capital(now(pump.running))}${pump.kw == null ? "" : `, ${kw(pump.kw)}`}. ${p.short ? `Не хватает: ${p.short_reason}` : capital(pump.reason)}`, pump.want !== "off"),
       boiler && fact("boiler", "Электрокотёл", boiler.kw ? `Ступень ${boiler.stages.join(" и ")}, ${boiler.kw} кВт` : "Не нужен",
-        `${capital(now(boiler.running))}. ${capital(boiler.reason)}`, boiler.kw > 0),
+        `${p.grid === "off" ? "Без сети не работает" : boiler.running ? "Реле включено, греет по своему термостату" : "Реле выключено"}. ${capital(boiler.reason)}`, boiler.kw > 0),
       p.banya && fact("water_floor", "Насос бани", p.banya.active ? "Импульсами" : "Выключен",
         `${capital(now(p.banya.running))}. ${capital(p.banya.reason)}`, p.banya.active)));
 }
@@ -134,7 +134,7 @@ function tile(r) {
 }
 // --- History: temperatures of all rooms and, on the same time axis, when each source ran.
 // The layout follows temp-range-card by Martin Weber (github.com/mawmawmawm/temp-range-card).
-const LANES = { thermostat: "Отопление", pump: "Тепловой насос", boiler: "Электрокотёл", ...SHORT };
+const LANES = { thermostat: "Отопление", pump: "Тепловой насос", boiler: "Реле котла", ...SHORT };
 const historyBox = el("div", { className: "panel history" });
 const pointsOf = (name) => ((past && past.rooms.find((r) => r.name === name) || {}).points || []).filter((p) => p[1] != null);
 function colorOf(name) {  // by name, so that changing the priority does not repaint the rooms

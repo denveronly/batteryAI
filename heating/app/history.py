@@ -81,11 +81,20 @@ def build(settings: dict[str, Any], rows: Rows, start: float, end: float) -> dic
         rooms.append({"name": room["name"], "points": points,
                       "lanes": lanes + [lane(d["kind"], d["entity"]) for d in room["devices"]]})
     grid = settings["grid"]["status"]
+    dark = runs(grid, rows.get(grid, []), start, end, lambda row: row.get("state") == "off") if grid else []
+
+    def boiler_lane(entity: str) -> dict[str, Any]:
+        """The boiler takes its power past the inverter: with the relay on but no grid it does not work."""
+        found = lane("boiler", entity)
+        for a, b in dark:
+            found["runs"] = [part for x, y in found["runs"] for part in ([x, min(y, a)], [max(x, b), y]) if part[0] < part[1]]
+        return found
+
     pump = settings["heat_pump"]["switch"]
     return {
         "from": round(start), "to": round(end), "rooms": rooms,
-        "sources": ([lane("pump", pump)] if pump else []) + [lane("boiler", e) for e in settings["boiler"]["switches"]],
-        "outages": runs(grid, rows.get(grid, []), start, end, lambda row: row.get("state") == "off") if grid else [],
+        "sources": ([lane("pump", pump)] if pump else []) + [boiler_lane(e) for e in settings["boiler"]["switches"]],
+        "outages": dark,
     }
 
 

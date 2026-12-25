@@ -453,3 +453,16 @@ def test_a_silent_sensor_is_marked_and_later_not_used():
     assert look(25) == (20.0, "по термостату")
     states["sensor.kid"]["state"] = "23.1"
     assert look(26) == (23.1, "")
+
+
+def test_boiler_without_the_grid_is_not_shown_as_working():
+    def row(ts, state):
+        return {"state": state, "last_updated": datetime.fromtimestamp(ts, timezone.utc).isoformat()}
+    rows = {"switch.boiler": [row(0, "on")], "binary_sensor.grid": [row(0, "on"), row(3600, "off"), row(7200, "on")]}
+    s = settings()
+    s["grid"]["status"] = "binary_sensor.grid"
+    lane = next(x for x in history.build(s, rows, 0, 14400)["sources"] if x["kind"] == "boiler")
+    assert lane["runs"] == [[0, 3600], [7200, 14400]]
+    states = world(NIGHT, up="off")
+    states["switch.boiler"]["state"] = "on"
+    assert plan(settings(), states, NIGHT, Memory())["boiler"]["running"] is False

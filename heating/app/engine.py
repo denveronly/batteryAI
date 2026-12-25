@@ -301,7 +301,7 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
         not r["critical"], r["priority"], (r["temperature"] or 0) - r["minimum"]))
 
     # --- Grid budget, without the power that is already used by what we decide about
-    boiler_on = any(is_on(states, e) for e in boiler["switches"])
+    boiler_on = not outage and any(is_on(states, e) for e in boiler["switches"])  # it is not behind the inverter
     boiler_kw = kilowatts(states, boiler["power"])
     managed: list[tuple[str, float]] = [("", hp_kw or 0.0)]
     memory.totals = [row for row in memory.totals if ts - row[0] < PEAK_S]
