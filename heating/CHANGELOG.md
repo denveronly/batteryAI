@@ -1,3 +1,10 @@
+## 0.9.0
+- The panel is in English, with a switch to Russian (EN | RU at the top, kept per browser). Reasons, log entries and
+  errors are translated as well; `english` in the settings holds the home's own room names and notes
+- Ongrid with a green tower, Offgrid with a red crossed-out one
+- Buildings: a screen can be shown as a card like a room (`"place": "building"`), a click opens the details
+- What was heating comes first: the history is on top of the page, and on a card the sources that heat now go first
+
 ## 0.8.7
 - The electric boiler joins only for two reasons: at night when it is colder than -2, and in any tariff when the
   battery will not be full before the next outage. A setting asks for both at once

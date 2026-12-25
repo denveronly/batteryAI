@@ -488,3 +488,11 @@ def test_boiler_without_the_grid_is_not_shown_as_working():
     states = world(NIGHT, up="off")
     states["switch.boiler"]["state"] = "on"
     assert plan(settings(), states, NIGHT, Memory())["boiler"]["running"] is False
+
+
+def test_english_names_and_buildings_survive_a_patch():
+    from config import patched, validate
+    s = validate({"english": {"Кухня": "Kitchen", "x": 5}, "views": [{"title": "Баня", "place": "building", "panel": "banya"}]})
+    assert s["english"] == {"Кухня": "Kitchen"} and s["views"][0]["place"] == "building" and s["views"][0]["panel"] == "banya"
+    s = validate(patched(s, {"english": {"Баня": "Banya"}}))
+    assert s["english"] == {"Кухня": "Kitchen", "Баня": "Banya"}

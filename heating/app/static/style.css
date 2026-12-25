@@ -95,3 +95,6 @@ nav { flex-wrap:wrap; } #tabs { display:contents; }
 .item .top > span { min-width:0; overflow-wrap:anywhere; } .item .top b { text-align:right; }
 .day { position:relative; height:8px; border-radius:4px; background:var(--track); margin:6px 0 2px; overflow:hidden; } .day i { position:absolute; inset:0 auto 0 0; background:var(--heat); }
 .fields.times { margin:14px 0; }
+.grid-state { display:flex; align-items:center; gap:10px; color:var(--muted); margin-bottom:6px; } .grid-state svg { width:38px; height:38px; stroke-width:1.4; } .grid-state b { font-size:30px; }
+.grid-state.on { color:var(--ok); } .grid-state.off { color:var(--error); } .grid-state .crossed { stroke-width:2.4; }
+.history { margin:0 0 12px; } #language button { min-width:44px; padding:0 10px; }

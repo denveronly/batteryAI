@@ -8,6 +8,9 @@ changes a device, HeatAI leaves it alone for two hours, so overheat protection i
 Thermostats that are off or in eco, and air conditioners that cool, are not touched. When the add-on stops,
 it switches off the electric heat it has started.
 
+The panel is in English; EN | RU at the top switches the language in this browser. Room names and notes are shown in
+English when the settings have them under `english`, for example `{"Кухня": "Kitchen"}`.
+
 ## Rules, most important first
 
 1. **Outage.** Electric floors, air conditioners and the boiler are off. Heating is cut in steps: normal, heat pump in

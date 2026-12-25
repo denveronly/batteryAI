@@ -65,7 +65,8 @@ DEFAULTS: dict[str, Any] = {
     "outage_soc_eco": 70,
     "outage_soc_off": 40,
     "rooms": [],
-    # Screens that only show: [{"title", "place": "tab" | "home", "note", "groups": [{"title", "items": [{"entity", "name"}]}],
+    "english": None,  # {"Кухня": "Kitchen"}: the home's own names and notes for the English panel
+    # Screens that only show: [{"title", "place": "tab" | "home" | "building", "note", "groups": [{"title", "items": [{"entity", "name"}]}],
     # "rules": [{"when", "what"}]}]
     "views": [],
 }
@@ -262,6 +263,8 @@ def validate(raw: Any) -> dict[str, Any]:
     s["views"] = [_view(v) for v in s["views"] if isinstance(v, dict)] if isinstance(s["views"], list) else []
     if len({v["title"] for v in s["views"]}) != len(s["views"]):
         raise Invalid("Вкладки: названия не должны повторяться")
+    names = s["english"] if isinstance(s["english"], dict) else {}
+    s["english"] = {str(k).strip()[:600]: v.strip()[:600] for k, v in names.items() if isinstance(v, str) and v.strip()}
     return s
 
 
@@ -278,13 +281,16 @@ def _view(raw: dict[str, Any]) -> dict[str, Any]:
     groups = [{"title": text(g.get("title"), 60), "items": [
         {"entity": entity, "name": text(i.get("name"), 80)} for i in rows(g.get("items")) if (entity := _entity(i.get("entity"), title))]}
         for g in rows(raw.get("groups"))]
-    return {"title": title, "place": "home" if raw.get("place") == "home" else "tab", "panel": "water" if raw.get("panel") == "water" else "", "note": text(raw.get("note"), 600), "groups": groups,
+    return {"title": title, "place": raw["place"] if raw.get("place") in ("home", "building") else "tab",
+            "panel": raw["panel"] if raw.get("panel") in ("water", "banya") else "", "note": text(raw.get("note"), 600), "groups": groups,
             "rules": [{"when": text(r.get("when"), 80), "what": text(r.get("what"), 400)} for r in rows(raw.get("rules"))]}
 
 
 def patched(settings: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     """Changes only what the patch names: groups by key, rooms by name, devices by entity."""
-    out = _merge(settings, {k: v for k, v in patch.items() if k not in ("rooms", "views")})
+    out = _merge(settings, {k: v for k, v in patch.items() if k not in ("rooms", "views", "english")})
+    if isinstance(patch.get("english"), dict):
+        out["english"] = {**out["english"], **patch["english"]}
     if isinstance(patch.get("views"), list):  # screens by title
         named = {v.get("title"): v for v in patch["views"] if isinstance(v, dict)}
         out["views"] = [{**v, **named.pop(v["title"], {})} for v in out["views"]] + list(named.values())

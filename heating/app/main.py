@@ -223,7 +223,7 @@ class App:
             "version": os.environ.get("HEATING_VERSION", "dev"), "error": self.error or self.store.error,
             "plan": self.result, "banya": self.store.settings["banya"]["occupied"], "log": self.log.recent(), "actions": self.log.actions(),
             "control": self.store.settings["control"]["enabled"],
-            "views": self.views(),
+            "views": self.views(), "english": self.store.settings["english"],
             "learned": self.learner.report(self.store.settings),
             "manual": {e: t for e, t in self.controller.data["manual"].items() if t > time.time()},
         })
