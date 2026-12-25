@@ -180,7 +180,7 @@ function renderHistory() {
   const plot = 210, y = (v) => 10 + (high - v) / (high - low) * (plot - 10);
   const parts = [], text = (string, tx, ty, attributes = {}) => { const node = svg("text", { x: tx, y: ty, ...attributes }); node.textContent = tr(string); return node; };
 
-  // Lanes under the plot; what never ran keeps its own empty lane that says so.
+  // Lanes under the plot; what never ran keeps its own empty lane.
   let at = plot + 18;
   const lanes = [], heading = (name, color) => {
     const group = svg("g", { class: `pick${picked && picked !== name ? " dim" : ""}` });
@@ -198,7 +198,7 @@ function renderHistory() {
       const title = svg("title"); title.textContent = `${LANES[lane.kind]}: ${clock(a, hours > 24)}–${clock(b)}, ${lasting(b - a)}`;
       bar.append(title); group.append(bar);
     }
-    if (!lane.runs.length) group.append(text(!lane.known ? T`истории ещё нет` : lane.gone ? T`нет связи` : T`не включалось`, left + 6, at + 1, { class: "idle" }));
+    if (!lane.known || lane.gone) group.append(text(lane.known ? T`нет связи` : T`истории ещё нет`, left + 6, at + 1, { class: "idle" }));
     lanes.push(group); at += 17;
   };
   const block = (name, color, all) => {
