@@ -499,3 +499,11 @@ def test_english_names_and_buildings_survive_a_patch():
     assert s["english"] == {"Кухня": "Kitchen"} and s["views"][0]["place"] == "building" and s["views"][0]["panel"] == "banya"
     s = validate(patched(s, {"english": {"Баня": "Banya"}}))
     assert s["english"] == {"Кухня": "Kitchen", "Баня": "Banya"}
+
+
+def test_economy_is_never_counted_as_taking_more():
+    s = house()
+    s["heat_pump"].update(run_kw=3.7, eco_kw=4.3)  # measured on a mild and on a cold day
+    states = world(NIGHT, up="off", soc=80)
+    hours = plan(s, states, NIGHT, Memory())["power"]["hours_by_level"]
+    assert hours == sorted(hours)

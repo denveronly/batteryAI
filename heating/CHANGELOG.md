@@ -1,3 +1,8 @@
+## 0.9.2
+- The "people in" switches are inside the history card, one card tells everything about the outage, and the measured
+  powers are a collapsed block under the charts
+- Economy never counts as taking more than the normal mode when the battery time is estimated
+
 ## 0.9.1
 - During an outage the heat pump no longer switches off and on every few minutes. The house load is now the median of
   half an hour, so a kettle or a slow meter does not count; the pump is stopped only when that has been needed for

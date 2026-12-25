@@ -43,7 +43,8 @@ def outlook(settings: dict[str, Any], states: States, now: datetime, memory: Mem
     base = median(kw for _, kw in memory.base) if memory.base else BASE_KW
     capacity = battery["capacity_kwh"]
     energy = None if soc is None or capacity is None else max(0.0, soc - battery["reserve"]) / 100 * capacity
-    loads = [base + keep_kw + kw for kw in (hp["run_kw"], hp["eco_kw"], hp["eco_kw"] * 0.7, 0.0)]
+    eco = min(hp["eco_kw"], hp["run_kw"])  # both are measured in different weather: economy never counts as more
+    loads = [base + keep_kw + kw for kw in (hp["run_kw"], eco, eco * 0.7, 0.0)]
     hours = [None if energy is None else energy / kw for kw in loads]
 
     emergency = (states.get(rules["emergency"]) or {}).get("state") == "on"

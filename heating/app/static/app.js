@@ -55,7 +55,7 @@ function batteryNote(p) {
 function presence(p) {
   const items = [...p.rooms.filter((r) => r.presence).map((r) => [r.name, r.name, r.occupied]), p.banya && ["", T`Баня`, p.banya.occupied]].filter(Boolean);
   if (!items.length) return null;
-  return el("div", { className: "panel presence" }, el("span", { className: "muted", textContent: T`Есть люди:` }), items.map(([name, title, on]) =>
+  return el("div", { className: "presence" }, el("span", { className: "muted", textContent: T`Есть люди:` }), items.map(([name, title, on]) =>
     el("button", { type: "button", className: `toggle${on ? " on" : ""}`, role: "switch", ariaChecked: String(on), onclick: async (event) => {
       event.currentTarget.disabled = true;
       try {
@@ -66,15 +66,13 @@ function presence(p) {
     } }, el("i"), title)));
 }
 const STEPS = [T`Всё греем`, T`Насос экономит`, T`Только главные комнаты`, T`Насос остановлен`];
-function outage(p) {
-  if (p.grid !== "off") return null;
-  const w = p.power;
-  return el("div", { className: "panel outage-card" }, el("div", { className: "top" }, el("h3", { textContent: "Offgrid" }),
-    el("b", { textContent: !w.returns ? T`Когда вернётся сеть, неизвестно` : w.why ? T`Свет задерживается, ждём до ${at(w.returns)}` : T`Ждём сеть в ${at(w.returns)}` })),
-    el("p", { textContent: w.hours == null ? T`Чтобы считать, сколько протянем, укажите ёмкость батареи в настройках.`
+const back = (w) => !w.returns ? T`Когда вернётся сеть, неизвестно` : w.why ? T`Свет задерживается, ждём до ${at(w.returns)}` : T`Ждём сеть в ${at(w.returns)}`;
+// How long the battery lasts with each step of saving.
+function steps(w) {
+  return [el("p", { textContent: w.hours == null ? T`Чтобы считать, сколько протянем, укажите ёмкость батареи в настройках.`
       : T`В этом режиме батареи хватит на ${hoursText(w.hours)}, а нужно ${hoursText(w.need_h)}${w.why ? ` (${tr(w.why)})` : ""}.` }),
     el("ol", { className: "steps" }, STEPS.map((text, i) => el("li", { className: i === w.level ? "on" : "" }, text,
-      w.hours_by_level[i] != null && el("span", { className: "muted small", textContent: hoursText(w.hours_by_level[i]) })))));
+      w.hours_by_level[i] != null && el("span", { className: "muted small", textContent: hoursText(w.hours_by_level[i]) }))))];
 }
 // A transmission tower: green with the grid, red and crossed out without it.
 function gridState(grid) {
@@ -88,23 +86,24 @@ function system(p) {
   const bar = el("div", { className: "bar" });
   if (p.grid_kw != null) { const fill = el("i"); fill.style.width = share(p.grid_kw); bar.append(fill); }
   if (p.planned_kw != null) { const mark = el("u", { title: T`По плану` }); mark.style.left = `min(${share(p.planned_kw)}, calc(100% - 3px))`; bar.append(mark); }
-  const pump = p.heat_pump, boiler = p.boiler;
+  const pump = p.heat_pump, boiler = p.boiler, off = p.grid === "off";
+  const why = (reason) => off && /^нет света/.test(reason) ? "" : ` ${capital(reason)}`;  // said once, at the top
   const now = (running) => running == null ? T`нет связи` : running ? T`сейчас работает` : T`сейчас выключен`;
-  return el("div", { className: "panel system" },
-    el("div", { className: "power" }, gridState(p.grid),
-      p.grid === "off" ? el("div", { textContent: T`Дом работает от батареи.` }) : [el("span", { textContent: T`Берём из сети ${kw(p.grid_kw)}` }), bar],
-      el("span", { className: "muted small", textContent: (limit ? T`Лимит ${limit} кВт. ` : T`Лимит не задан. `)
-        + (p.grid === "off" ? "" : p.planned_kw == null ? T`План по мощности появится, когда заработает счётчик.` : T`По плану было бы до ${kw(p.planned_kw)} (оранжевая метка).`) })),
+  return el("div", { className: `panel system${off ? " off" : ""}` },
+    off ? el("div", {}, el("div", { className: "top" }, gridState(p.grid), el("b", { textContent: back(p.power) })), steps(p.power))
+      : el("div", { className: "power" }, gridState(p.grid), el("span", { textContent: T`Берём из сети ${kw(p.grid_kw)}` }), bar,
+        el("span", { className: "muted small", textContent: (limit ? T`Лимит ${limit} кВт. ` : T`Лимит не задан. `)
+          + (p.planned_kw == null ? T`План по мощности появится, когда заработает счётчик.` : T`По плану было бы до ${kw(p.planned_kw)} (оранжевая метка).`) })),
     el("div", { className: "facts" },
       fact("out", T`На улице`, deg(p.outdoor)),
       fact("tariff", T`Тариф`, p.night ? T`Ночной` : T`Дневной`),
       fact("battery", T`Батарея`, p.soc == null ? T`нет данных` : `${Math.round(p.soc)}%`, batteryNote(p)),
       pump && fact("pump", T`Тепловой насос`, { on: T`Работать`, eco: T`Экономить`, off: T`Выключить` }[pump.want],
-        `${capital(now(pump.running))}${pump.kw == null ? "" : `, ${kw(pump.kw)}`}. ${p.short ? T`Не хватает: ${p.short_reason}` : capital(pump.reason)}`, pump.want !== "off"),
+        `${capital(now(pump.running))}${pump.kw == null ? "" : `, ${kw(pump.kw)}`}.${p.short ? T` Не хватает: ${p.short_reason}` : why(pump.reason)}`, pump.want !== "off"),
       boiler && fact("boiler", T`Электрокотёл`, boiler.kw ? T`Ступень ${boiler.stages.join(T` и `)}, ${boiler.kw} кВт` : T`Не нужен`,
-        `${p.grid === "off" ? T`Без сети не работает` : boiler.running ? T`Реле включено, греет по своему термостату` : T`Реле выключено`}. ${capital(boiler.reason)}`, boiler.kw > 0),
+        `${p.grid === "off" ? T`Без сети не работает` : boiler.running ? T`Реле включено, греет по своему термостату` : T`Реле выключено`}.${why(boiler.reason)}`, boiler.kw > 0),
       p.banya && fact("water_floor", T`Насос бани`, p.banya.active ? T`Импульсами` : T`Выключен`,
-        `${capital(now(p.banya.running))}. ${capital(p.banya.reason)}`, p.banya.active)));
+        `${capital(now(p.banya.running))}.${why(p.banya.reason)}`, p.banya.active)));
 }
 function spark(points) {
   if (!points || points.length < 3) return null;
@@ -171,7 +170,7 @@ function renderHistory() {
       onclick: () => { hours = value; renderHistory(); loadHistory(); } })));
   const head = el("div", { className: "top" }, el("h3", { textContent: T`Как грелось и что включалось` }), range);
   if (!past || !past.rooms.length) {
-    historyBox.replaceChildren(head, el("p", { className: "muted", textContent: pastError || (past ? T`Истории пока нет: добавьте комнаты.` : T`Загружаю историю…`) }));
+    historyBox.replaceChildren(head, el("p", { className: "muted", textContent: pastError || (past ? T`Истории пока нет: добавьте комнаты.` : T`Загружаю историю…`) }), presence(data.plan) || "");
     return;
   }
   const width = Math.max(300, historyBox.clientWidth - 34), narrow = width < 640, left = narrow ? 92 : 150, right = 6;
@@ -267,7 +266,7 @@ function renderHistory() {
     chosen.lanes.map((l) => el("div", {}, el("span", { textContent: `${LANES[l.kind]}: ` }), el("span", { className: "muted", textContent: l.runs.length
       ? T`${lasting(l.runs.reduce((sum, [a, b]) => sum + b - a, 0))} всего. ${l.runs.slice(-12).map(([a, b]) => `${clock(a, hours > 24)}–${past.to - b < 60 ? T`сейчас` : clock(b)}`).join(", ")}${l.runs.length > 12 ? T` (последние 12 из ${l.runs.length})` : ""}` : l.known ? T`не включалось` : T`истории ещё нет` }))));
   historyBox.replaceChildren(head, frame, el("div", { className: "muted small" }, past.outages.length ? T`Серый фон: не было света. ` : "", T`Полосы показывают реальную работу, а не план. Нажмите на комнату, чтобы выделить её.`),
-    ...rows, times || "", pastError ? el("p", { className: "muted", textContent: pastError }) : "");
+    ...rows, presence(data.plan) || "", times || "", pastError ? el("p", { className: "muted", textContent: pastError }) : "");
 }
 function renderHome() {
   const p = data.plan;
@@ -276,7 +275,7 @@ function renderHome() {
   for (const r of p.rooms) floors.set(r.floor, [...(floors.get(r.floor) || []), r]);
   const order = [...floors.keys()].sort((a, b) => b.localeCompare(a, "ru", { numeric: true }));  // upper floors on top
   $("home").replaceChildren(
-    ...p.warnings.map((w) => el("div", { className: "warning", textContent: w })), historyBox, ...[presence(p), outage(p)].filter(Boolean), system(p), ...[recent(), learned()].filter(Boolean),
+    ...p.warnings.map((w) => el("div", { className: "warning", textContent: w })), historyBox, learned() || "", system(p), recent() || "",
     ...order.flatMap((floor) => [el("h2", { textContent: floor || T`Комнаты` }), el("div", { className: "rooms" }, floors.get(floor).map(tile))]), ...buildings(p), ...homeViews(),
     p.rooms.length ? el("p", { className: "muted small", textContent: T`Оранжевым отмечено то, что должно греть по плану. Нажмите на комнату, чтобы увидеть причины и поменять настройки.` })
       : el("div", { className: "panel" }, el("p", { textContent: T`Комнат пока нет.` }), el("button", { type: "button", className: "primary", textContent: T`Добавить комнату`, onclick: () => showRoom(null) })));
@@ -584,11 +583,12 @@ function recent() {
     el("button", { type: "button", textContent: T`Весь журнал`, onclick: () => document.querySelector("[data-tab=log]").click() })),
     data.actions.length ? el("div", { className: "log" }, actionRows(data.actions.slice(0, 8))) : el("p", { className: "muted", textContent: T`Пока ничего не менял.` }));
 }
+let learnedOpen = false;  // kept while the page refreshes
 function learned() {
   if (!data.learned || !data.learned.length) return null;
   const power = (v) => T`${v.toLocaleString(LOCALE, { maximumFractionDigits: 2 })} кВт`;
   const state = (d) => d.testing ? T`измеряем сейчас` : d.kw == null ? T`ещё не измерено` : d.sure ? T`измерено, замеров: ${d.count}` : T`пока неточно (${power(d.kw)}), замеров: ${d.count}`;
-  return el("div", { className: "panel recent" }, el("h3", { textContent: T`Сколько что берёт` }),
+  return el("details", { className: "panel powers-box", open: learnedOpen, ontoggle: (event) => { learnedOpen = event.target.open; } }, el("summary", { textContent: T`Сколько что берёт` }),
     el("div", { className: "powers" }, data.learned.map((d) => el("div", {}, el("b", { textContent: power(d.used) }), " ",
       `${tr(d.room)}, ${(KINDS[d.kind] || d.kind)}`, el("br"), el("span", { className: "muted small", textContent: state(d) })))));
 }
