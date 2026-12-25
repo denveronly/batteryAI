@@ -70,7 +70,9 @@ def test_outage_stops_the_pump_and_the_return_restores_it():
     h.minute(3)
     h.set("binary_sensor.grid", "off")
     h.set("sensor.grid", "unavailable")
-    h.minute(2)
+    h.minute(5)
+    assert h.state("switch.hp") == "on" and h.state("select.hp") == "ECO"  # not stopped at once
+    h.minute(8)
     assert h.state("switch.hp") == "off" and h.state("switch.kid") == "on"  # 12 h: the pump cannot last
     assert h.state("switch.boiler") == "off"
     h.set("sensor.soc", 10)
@@ -82,6 +84,22 @@ def test_outage_stops_the_pump_and_the_return_restores_it():
     h.minute(12)
     assert h.state("switch.hp") == "on" and h.state("select.hp") == "Boost" and h.state("switch.kid") == "on"
     assert h.sent.count(("switch.hp", "включить")) == 1
+
+
+def test_a_kettle_or_a_slow_meter_does_not_switch_the_pump():
+    h = House(kid=20, out=2, soc=71)
+    h.minute(40)
+    h.set("binary_sensor.grid", "off")
+    h.set("sensor.returns", (h.now + timedelta(hours=5)).isoformat())
+    for i in range(180):  # the house takes 1.5 kW and for 8 minutes of 20 a stove; the pump's meter is 3 minutes late
+        pump = 3000 if h.state("switch.hp") == "on" else 0
+        seen = [*(seen if i else []), pump][-4:]
+        h.set("sensor.hp", seen[0])
+        h.set("sensor.load", 1500 + pump + 400 * (h.state("switch.kid") == "on") + (5000 if i % 20 < 8 else 0))
+        h.set("sensor.soc", 71 - i / 6)
+        h.minute()
+    turns = [wish for entity, wish in h.sent if entity == "switch.hp"]
+    assert turns in ([], ["выключить"]), turns
 
 
 def test_economy_returns_to_the_persons_own_mode():

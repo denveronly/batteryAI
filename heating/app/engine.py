@@ -50,6 +50,8 @@ class Memory:
     water: str = ""  # why the hot water is being heated now
     returns: float | None = None  # the planned end of this outage, kept when the schedule moves on
     level: int = 0  # how far heating is cut in this outage
+    turn: float | None = None  # since when the heat pump ought to be stopped, or started again
+    base: list[tuple[float, float]] = field(default_factory=list)  # the house load without heating
     last_on: float = 0.0  # when the last electric device was allowed on
     outage: bool = False
     shed: set[str] = field(default_factory=set)  # what the outage switched off and is not back yet
@@ -252,6 +254,8 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
     hp_kw = kilowatts(states, hp["power"])
     device_kw = sum(d["_now_kw"] for r in rooms for d in r["devices"])
     keep_kw = sum(d["kw"] for r in rooms for d in r["devices"] if d["keep"])
+    if outage and not memory.outage and hp_on is False:
+        memory.level = 3  # stopped before a restart, most likely by us
     power = outlook(settings, states, now, memory, outage,
                     (hp_kw if hp_kw is not None else hp["run_kw"] if hp_on else 0.0) + device_kw, keep_kw)
     level, charging = power["level"], power["charging"]

@@ -1,3 +1,8 @@
+## 0.9.1
+- During an outage the heat pump no longer switches off and on every few minutes. The house load is now the median of
+  half an hour, so a kettle or a slow meter does not count; the pump is stopped only when that has been needed for
+  10 minutes and started again only after 30 minutes. At the battery's reserve it still stops at once
+
 ## 0.9.0
 - The panel is in English, with a switch to Russian (EN | RU at the top, kept per browser). Reasons, log entries and
   errors are translated as well; `english` in the settings holds the home's own room names and notes

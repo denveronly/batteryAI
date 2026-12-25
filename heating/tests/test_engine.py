@@ -322,7 +322,10 @@ def cut(soc, hours, memory=None, now=NIGHT, scheduled="on", emergency="off", **t
     states["sensor.load"] = {"state": "8000", "attributes": {}}  # 6 of them the heat pump
     states["sensor.returns"] = {"state": (now + timedelta(hours=hours)).isoformat()}
     states["calendar.out"], states["binary_sensor.emergency"] = {"state": scheduled}, {"state": emergency}
-    return plan(house(), states, now, memory or Memory())
+    if memory is None:  # the outage has lasted for a while
+        memory = Memory()
+        plan(house(), states, now - timedelta(minutes=11), memory)
+    return plan(house(), states, now, memory)
 
 
 def test_heating_is_cut_step_by_step_as_the_battery_must_last_longer():

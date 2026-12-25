@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from statistics import median
 from typing import Any
 
 from engine import Memory, States, kilowatts, number
@@ -10,6 +11,8 @@ from engine import Memory, States, kilowatts, number
 MARGIN = 1.1   # plan for a little longer than the schedule says
 EASE = 1.4     # heating is raised again only when the battery would last this much longer than needed
 LATE_MAX = 1.25  # h the grid may be late before the schedule is given up
+BASE_S = 30 * 60  # the house load is the median of this time: a kettle or a lagging meter must not decide
+STOP_S, START_S = 10 * 60, 30 * 60  # so long must it be needed before the heat pump is stopped, or started again
 BASE_KW = 1.0  # assumed house load without heating when it is not measured
 # What each step of saving leaves of the heating.
 LEVELS = ("обычный режим", "насос экономит", "насос экономит, греем только главные комнаты", "насос остановлен")
@@ -33,13 +36,16 @@ def outlook(settings: dict[str, Any], states: States, now: datetime, memory: Mem
     soc = number(states, settings["grid"]["soc"])
     power = kilowatts(states, battery["power"])
     load = kilowatts(states, battery["load"])
-    base = BASE_KW if load is None else max(0.3, load - heating_kw)
+    ts = now.timestamp()
+    memory.base = [row for row in memory.base if ts - row[0] < BASE_S]
+    if load is not None:
+        memory.base.append((ts, max(0.3, load - heating_kw)))
+    base = median(kw for _, kw in memory.base) if memory.base else BASE_KW
     capacity = battery["capacity_kwh"]
     energy = None if soc is None or capacity is None else max(0.0, soc - battery["reserve"]) / 100 * capacity
     loads = [base + keep_kw + kw for kw in (hp["run_kw"], hp["eco_kw"], hp["eco_kw"] * 0.7, 0.0)]
     hours = [None if energy is None else energy / kw for kw in loads]
 
-    ts = now.timestamp()
     emergency = (states.get(rules["emergency"]) or {}).get("state") == "on"
     schedule = (states.get(rules["schedule"]) or {}).get("state")
     returns, why = None, ""
@@ -80,9 +86,18 @@ def outlook(settings: dict[str, Any], states: States, now: datetime, memory: Mem
             level = min(level, high)  # an outage of unknown length is met step by step, not at once
         if soc is not None and soc <= battery["reserve"]:
             level = 3
+        elif (level == 3) == (memory.level == 3):
+            memory.turn = None
+        elif not (level == 3 and soc is not None and not returns and soc < settings["outage_soc_off"]):
+            # The compressor does not like short runs: a stop and a start both wait until they are sure.
+            memory.turn = memory.turn or ts
+            if ts - memory.turn < (STOP_S if level == 3 else START_S):
+                level = 2 if level == 3 else 3
+            else:
+                memory.turn = None
         memory.level = level
     else:
-        memory.level = 0
+        memory.level, memory.turn = 0, None
     charging = not outage and soc is not None and soc < battery["charged"] and power is not None and power > 0.3
     full_in = None
     if charging and capacity:
