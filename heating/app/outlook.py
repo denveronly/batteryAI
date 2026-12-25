@@ -72,11 +72,14 @@ def outlook(settings: dict[str, Any], states: States, now: datetime, memory: Mem
         if soc is None:
             level = max(level, 1)
         elif not returns or energy is None:  # nothing to calculate with: go by the charge
-            level = max(level, 3 if soc < settings["outage_soc_off"] else 1 if soc < settings["outage_soc_eco"] else 0)
-        if soc is not None and soc <= battery["reserve"]:
-            level = 3
+            low, high = (3, 3) if soc < settings["outage_soc_off"] else (1, 2) if soc < settings["outage_soc_eco"] else (0, 1)
+            level = min(max(level, low), high)
         while level < memory.level and not fits(level, EASE):
             level += 1
+        if soc is not None and not returns:
+            level = min(level, high)  # an outage of unknown length is met step by step, not at once
+        if soc is not None and soc <= battery["reserve"]:
+            level = 3
         memory.level = level
     else:
         memory.level = 0

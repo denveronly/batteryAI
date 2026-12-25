@@ -304,7 +304,10 @@ def test_a_late_grid_does_not_stop_the_pump_at_once():
     result = h.minute(60)
     assert h.state("switch.hp") == "on" and result["power"]["why"] == "свет задерживается"
     result = h.minute(30)
-    assert result["power"]["why"] == "отключение не по графику" and h.state("switch.hp") == "off"
+    assert result["power"]["why"] == "отключение не по графику" and h.state("switch.hp") == "on"  # 60%: only economy
+    h.set("sensor.soc", 39)
+    h.minute(2)
+    assert h.state("switch.hp") == "off"
 
 
 def test_charging_gives_way_to_what_is_behind_the_inverter():
@@ -420,6 +423,56 @@ def test_heater_takes_a_break_even_with_a_live_sensor():
     for outage in (False, True):
         h, longest = heated(330, outage, warms=True)
         assert 200 <= longest <= 245 and h.sent.count(("switch.kid", "включить")) == 2, (outage, longest)
+
+
+def test_pump_starts_again_although_the_first_command_is_lost():
+    h = House(kid=20, out=2, soc=30)
+    h.set("binary_sensor.grid", "off")
+    h.set("calendar.out", "off")
+    h.set("sensor.grid", "unavailable")
+    h.minute(15)
+    assert h.state("switch.hp") == "off"
+    h.set("binary_sensor.grid", "on")
+    h.set("sensor.grid", 3000)
+    h.deaf.add("switch.hp")
+    while ("switch.hp", "включить") not in h.sent:
+        h.minute()
+    h.set("switch.hp", "unavailable")  # its supply blinks just as the command arrives
+    h.minute(2)
+    h.set("switch.hp", "off")
+    h.deaf.clear()
+    h.minute(3)
+    assert h.state("switch.hp") == "on" and not h.controller.data["manual"]
+
+
+def test_pump_that_came_back_off_after_a_power_loss_is_started():
+    h = House(kid=20, out=2)
+    h.minute(5)
+    h.set("switch.hp", "unavailable")
+    h.minute(2)
+    h.set("switch.hp", "off")
+    h.minute(2)
+    assert h.state("switch.hp") == "on"
+
+
+def test_pump_switched_off_by_a_person_is_reported_not_started():
+    h = House(kid=20, out=2)
+    h.minute(5)
+    h.set("switch.hp", "off")
+    result = h.minute(200)
+    assert h.state("switch.hp") == "off" and any("выключен не HeatAI" in w for w in result["warnings"])
+    assert sum(e["result"] == "выключен вручную" for e in h.events) == 1
+
+
+def test_unplanned_outage_does_not_stop_the_pump_with_a_full_battery():
+    h = House(kid=20, out=2, soc=87)
+    h.set("binary_sensor.grid", "off")
+    h.set("calendar.out", "off")
+    h.set("sensor.grid", "unavailable")
+    for soc, running in ((87, "on"), (60, "on"), (39, "off")):
+        h.set("sensor.soc", soc)
+        h.minute(3)
+        assert h.state("switch.hp") == running, soc
 
 
 def test_control_is_off_by_default():

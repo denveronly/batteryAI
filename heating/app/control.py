@@ -64,11 +64,21 @@ def targets(settings: dict[str, Any], plan: dict[str, Any], states: States, kept
     if rules["heat_pump"] and pump:
         running = (states.get(hp["switch"]) or {}).get("state")
         mode = (states.get(hp["mode"]) or {}).get("state") if hp["mode"] else None
+        # Ours to start again: stopped here and not seen running since, or lost its supply while running.
+        if running == "on" and pump["want"] != "off":
+            kept["pump_off"] = False
+        if running not in ("on", "off"):
+            kept["pump_gone"] = True
+        else:
+            if running == "off" and kept.get("pump_gone") and kept.get("pump_ran"):
+                kept["pump_off"] = True
+            kept.update(pump_gone=False, pump_ran=running == "on")
         if pump["want"] == "off":
             if running == "on" or kept.get("pump_off"):
                 out.append(_switch("Тепловой насос", hp["switch"], False, states, pump["reason"]))
         elif running == "off":
-            if kept.get("pump_off"):  # started again only if it was stopped here
+            pump["left_off"] = not kept.get("pump_off")  # by a person: shown, not switched on
+            if kept.get("pump_off"):
                 out.append(_switch("Тепловой насос", hp["switch"], True, states, pump["reason"]))
         elif mode not in (None, "unknown", "unavailable"):
             wanted = hp["eco_option"] if pump["want"] == "eco" else (kept.get("pump_mode") or hp["run_option"])
@@ -210,6 +220,12 @@ class Controller:
         if test:
             wanted = self._with_test(wanted, test, states)
         kept["testing"] = test["entity"] if test and test["level"] is not None else None
+        left_off = bool((plan["heat_pump"] or {}).get("left_off"))
+        if left_off:
+            plan["warnings"].append("Тепловой насос выключен не HeatAI. Дом греть нечем: включите насос, если это не специально")
+        if left_off and not kept.get("told_off"):
+            events.append({"what": "Тепловой насос", "action": "не трогаем", "reason": "его выключил не HeatAI, хотя сейчас он нужен", "result": "выключен вручную"})
+        kept["told_off"] = left_off
         started = kept.setdefault("started", [])
         pulses = settings["banya"]["pump"]
         for target in wanted:
@@ -260,8 +276,8 @@ class Controller:
                 # The battery is nearly empty or not: a stop may always go through, a start waits.
                 if target.wish == "включить" and ts - kept.get("pump_ts", 0) < PUMP_PAUSE:
                     continue
-                kept["pump_ts"] = ts
-                kept["pump_off"] = target.wish == "выключить"
+                if target.wish == "выключить":
+                    kept.update(pump_ts=ts, pump_off=True)
             orders[entity] = {"wish": target.wish, "ts": ts, "tries": 1, "ok": False}
             send.append(target)
         return send, events

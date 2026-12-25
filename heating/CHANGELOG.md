@@ -1,3 +1,10 @@
+## 0.8.4
+- The heat pump is started again after an outage even when the first command is lost: the order is repeated until
+  the pump runs. Also when it lost its supply and came back switched off
+- A pump that somebody else has switched off is shown as a warning and logged
+- An outage of unknown length is met by the charge, step by step: above 70% only the economy mode, the pump is
+  stopped only below 40%
+
 ## 0.8.3
 - The heaters' breaks and the mark of a frozen sensor survive a restart
 
