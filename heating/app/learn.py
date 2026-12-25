@@ -23,6 +23,7 @@ TEST_S = 7 * 60
 TEST_PAUSE = 10 * 60               # the way back is measured too
 TEST_KW = 3.0                      # spare power needed for an unknown device
 TESTS_A_DAY = 4
+TEST_HOURS = (9, 21)               # nobody is woken by a relay
 PUMP_SETTLE, PUMP_KEEP, PUMP_ENOUGH = 10 * 60, 300, 60
 
 
@@ -203,7 +204,7 @@ class Learner:
     def _safe(settings: dict[str, Any], plan: dict[str, Any], states: States, now: datetime) -> bool:
         grid = settings["grid"]
         total, following = kilowatts(states, grid["power"]), plan["power"]["next"]
-        return (settings["learn"]["tests"] and settings["control"]["enabled"] and plan["grid"] == "on"
+        return (settings["learn"]["tests"] and TEST_HOURS[0] <= now.hour < TEST_HOURS[1] and settings["control"]["enabled"] and plan["grid"] == "on"
                 and not plan["power"]["emergency"] and total is not None and grid["limit_kw"] is not None
                 and total + TEST_KW <= grid["limit_kw"] - grid["margin_kw"]
                 and (not following or (datetime.fromisoformat(following) - now).total_seconds() > 3600))

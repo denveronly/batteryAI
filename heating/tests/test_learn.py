@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_control import House  # noqa: E402
-from test_engine import NIGHT  # noqa: E402
+from test_engine import DAY, NIGHT  # noqa: E402
 from config import validate  # noqa: E402
 from engine import plan  # noqa: E402
 from learn import Learner, estimate  # noqa: E402
@@ -18,10 +18,11 @@ class Lab(House):
     """The load follows the devices; the floor is a thermostat that does not say whether it heats."""
 
     def __init__(self, **kw):
-        super().__init__(NIGHT, kid=23, bed=23, office=23, out=8, soc=97, **kw)
+        super().__init__(DAY, kid=23, bed=23, office=23, out=8, soc=97, **kw)
         floor = {"entity": "climate.floor", "kind": "floor", "kw": 3, "set_night": 15, "set_day": 15}
         self.settings["rooms"][1]["devices"].append(floor)
         self.settings["control"].update(boiler=False, enabled=True)
+        self.settings["rooms"][2]["occupied"] = True
         self.settings = validate(self.settings)
         self.states["climate.floor"] = {"state": "heat", "attributes": {"temperature": 15, "current_temperature": 22}}
         self.states["switch.office"]["state"] = "off"
@@ -99,6 +100,13 @@ def test_no_tests_without_grid_or_spare_power_or_before_an_outage():
     lab = Lab()
     lab.states["sensor.next"] = {"state": (lab.now + timedelta(minutes=50)).isoformat(), "attributes": {}}
     lab.minute(40)
+    assert not lab.tests
+
+
+def test_no_tests_at_night():
+    lab = Lab()
+    lab.now = NIGHT
+    lab.minute(60)
     assert not lab.tests
 
 

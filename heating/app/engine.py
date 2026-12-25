@@ -16,6 +16,8 @@ KIND_ORDER = {"water_floor": 0, "ac": 1, "floor": 2, "heater": 3}
 QUIET_H, FROZEN_H = 4, 24  # h a room sensor may show the same value: then a note, then it is not used
 # An unattended heater: a sensor that does not move while it runs is not believed, and it never runs without a break.
 HEATER_PROOF_H, HEATER_MAX_H, HEATER_REST = 1.5, 4, 30 * 60
+PEAK_S = 5 * 60
+LIMIT_REST = 15 * 60  # s what the limit has switched off stays off, so that it does not click
 WATER_BACK = 5.0  # the tank is heated again when it is this much below the goal
 FLOOR_OVER = 1.0  # floors store heat at night until the room is this much above its goal
 LIFT_MAX = 2.0  # how far above the goal a thermostat standing in another room may be raised
@@ -37,6 +39,9 @@ class Memory:
     grid: str = "unknown"
     grid_ts: float = 0.0
     boiler_ts: float = 0.0
+    totals: list[tuple[float, float, bool]] = field(default_factory=list)  # the grid power of the last minutes
+    blocked: dict[str, float] = field(default_factory=dict)  # by the limit, until when
+    pump_off: float | None = None  # since when the heat pump is switched off
     rest: dict[str, float] = field(default_factory=dict)  # heaters that take a break, until when
     deaf: dict[str, float] = field(default_factory=dict)  # heaters stopped as the sensor did not react, since when
     values: dict[str, list[float]] = field(default_factory=dict)  # room sensors: [value, since]
@@ -299,7 +304,15 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
     boiler_on = any(is_on(states, e) for e in boiler["switches"])
     boiler_kw = kilowatts(states, boiler["power"])
     managed: list[tuple[str, float]] = [("", hp_kw or 0.0)]
-    if boiler_on or boiler_kw:
+    memory.totals = [row for row in memory.totals if ts - row[0] < PEAK_S]
+    if (total := kilowatts(states, settings["grid"]["power"])) is not None:
+        memory.totals.append((ts, total, boiler_on))
+    if boiler_on and boiler_kw is None and memory.boiler_kw and total is not None:
+        # No reading, and its own thermostat clicks: the highest total of the last minutes contains its power,
+        # and to what was measured before it started its power is added.
+        peak = max(v if on else v + memory.boiler_kw for _, v, on in memory.totals)
+        managed.append(("", memory.boiler_kw - (peak - total)))
+    elif boiler_on or boiler_kw:
         # Without a reading a running boiler is not credited: its power then stays counted as house load.
         managed.append(("", boiler_kw or 0.0))
     for room in rooms:
@@ -368,7 +381,9 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
     elif pump and not any_demand and not short and rooms:
         pump.update(want="eco", reason="все комнаты прогреты")
     if pump and not outage:
-        over = budget.take(max(hp_kw or 0.0, hp["max_kw"]), "", bool(hp_on), three_phase=True, force=True,
+        memory.pump_off = None if hp_on is not False else memory.pump_off or ts
+        idle = memory.pump_off is not None and ts - memory.pump_off > 1800  # somebody has switched it off: nothing to keep free
+        over = budget.take(0.0 if idle else max(hp_kw or 0.0, hp["max_kw"]), "", bool(hp_on), three_phase=True, force=True,
                            inside=True, now_kw=hp_kw or 0.0)
         if over:
             warnings.append(f"Тепловой насос: {over}. Насос оставляем, остальное отключаем")
@@ -495,12 +510,17 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
                 want, why = False, "включаем по одному" + (", возвращаем после отключения" if entity in memory.shed else "")
                 queued = True
             blocked_now = False
+            if want and grid_on and ts < memory.blocked.get(entity, 0):
+                blocked_now = True
+                want, why = False, "недавно не хватило места в лимите сети, ждём"
             if want and grid_on:
                 blocked = budget.take(device["kw"], device["phase"], bool(device["running"]),
                                       inside=kind != "ac", now_kw=device["_now_kw"])
                 if blocked:
                     blocked_now = True
                     want, why = False, blocked
+                    if device["running"]:
+                        memory.blocked[entity] = ts + LIMIT_REST
             if want and starting:
                 memory.last_on = ts
             if want and entity in memory.shed and grid_on:

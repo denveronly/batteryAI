@@ -475,5 +475,29 @@ def test_unplanned_outage_does_not_stop_the_pump_with_a_full_battery():
         assert h.state("switch.hp") == running, soc
 
 
+def test_a_running_boiler_is_not_counted_twice_and_floors_do_not_click():
+    h = House(kid=20, bed=20, office=20, out=2, soc=97)
+    h.settings["grid"].update(limit_kw=36, margin_kw=1.5)
+    h.states["sensor.hp"]["state"] = "0"
+    for i in range(240):
+        boiler = 6000 if h.state("switch.boiler") == "on" and i % 2 else 0  # its thermostat clicks
+        h.set("sensor.grid", 12000 + boiler + 2000 * sum(h.state(e) == "on" for e in ("switch.kid", "switch.bed", "switch.office")) + (i % 3) * 900)
+        h.minute()
+    assert h.state("switch.boiler") == "on" and h.state("switch.kid") == "on"
+    for entity in ("switch.kid", "switch.bed", "switch.office"):
+        assert sum(e == entity for e, _ in h.sent) <= 2, entity
+
+
+def test_what_the_limit_stopped_rests():
+    h = House(kid=20, out=8, soc=97)
+    h.settings["control"]["boiler"] = False
+    h.settings["grid"].update(limit_kw=36, margin_kw=1.5)
+    h.states["sensor.hp"]["state"] = "0"
+    for i in range(120):
+        h.set("sensor.grid", 24000 if i % 6 < 3 else 33000)
+        h.minute()
+    assert h.sent.count(("switch.kid", "включить")) <= 8
+
+
 def test_control_is_off_by_default():
     assert validate({})["control"]["enabled"] is False

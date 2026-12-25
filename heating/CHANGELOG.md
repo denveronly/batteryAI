@@ -1,3 +1,9 @@
+## 0.8.5
+- A running boiler without a power reading is no longer counted twice in the grid limit
+- What the limit has switched off rests for 15 minutes, so floors are not switched to and fro
+- Test runs only between 9:00 and 21:00
+- No power is kept free for a heat pump that has been switched off for half an hour
+
 ## 0.8.4
 - The heat pump is started again after an outage even when the first command is lost: the order is repeated until
   the pump runs. Also when it lost its supply and came back switched off
