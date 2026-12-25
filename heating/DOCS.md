@@ -9,7 +9,7 @@ Thermostats that are off or in eco, and air conditioners that cool, are not touc
 it switches off the electric heat it has started.
 
 The panel is in English; EN | RU at the top switches the language in this browser. Room names and notes are shown in
-English when the settings have them under `english`, for example `{"Кухня": "Kitchen"}`.
+English when the settings have them under `english`, for example `{"Кухня": "Kitchen"}`. Settings, Look changes between Glass and Classic, also in this browser only.
 
 ## Ventilation
 

@@ -449,6 +449,10 @@ const GENERAL = [
 function renderSettings(message = "") {
   const note = el("span", { className: "muted", role: "status", textContent: message });
   $("settings").replaceChildren(
+    el("fieldset", {}, el("legend", { textContent: T`Вид панели` }), el("div", { className: "actions" },
+      el("div", { className: "switch", role: "group", ariaLabel: T`Вид панели` }, [["glass", "Glass"], ["classic", "Classic"]].map(([value, name]) =>
+        el("button", { type: "button", className: LOOK === value ? "on" : "", ariaPressed: String(LOOK === value), textContent: name,
+          onclick: () => { try { localStorage.setItem("look", value); } catch { /* stays as it is */ } location.reload(); } }))), el("span", { className: "muted small", textContent: T`Запоминается в этом браузере.` }))),
     el("fieldset", {}, el("legend", { textContent: T`Комнаты` }), el("div", { className: "actions" },
       form.rooms.map((r) => el("button", { type: "button", textContent: `${r.priority}. ${tr(r.name)}`, onclick: () => showRoom(r.name) })),
       el("button", { type: "button", className: "primary", textContent: T`Добавить комнату`, onclick: () => showRoom(null) }))),

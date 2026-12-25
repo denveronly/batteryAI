@@ -1,0 +1,81 @@
+/* The "Glass" look, on top of style.css. Turned off (link.disabled) when "Classic" is chosen in Settings.
+   Blur is spent only where content scrolls beneath: the bar, dialogs and tooltips. Cards lie on a still
+   background, so translucency and light edges are enough, and old tablets stay fast. */
+:root {
+  --bg:rgba(255,255,255,.34); --card:rgba(255,255,255,.5); --text:#10151f; --muted:#4a5568; --border:rgba(20,40,80,.12); --track:rgba(30,50,90,.13);
+  --accent:#0a66d6; --heat:#c2410c; --heat-bg:rgba(255,160,90,.32); --ok:#16803a; --error:#c81e3a; --warn:#7a4a00; --warn-bg:rgba(255,214,130,.55); --error-bg:rgba(255,190,190,.6);
+  --edge:rgba(255,255,255,.95); --edge-low:rgba(255,255,255,.35); --shade:rgba(35,60,110,.16); --bar:rgba(255,255,255,.55); --sheet:rgba(246,249,255,.82); --lit:rgba(255,255,255,.85);
+  --sky:linear-gradient(160deg,#dbe8fb,#eef0fa 45%,#f7e9e1); --blob1:#9cc4ff; --blob2:#ffc9a3; --blob3:#b9e6df; --blob4:#d3c4ff; --idle:rgba(90,105,130,.45);
+}
+@media (prefers-color-scheme: dark) { :root {
+  --bg:rgba(255,255,255,.07); --card:rgba(255,255,255,.085); --text:#f5f7fb; --muted:#b4bfd0; --border:rgba(255,255,255,.13); --track:rgba(255,255,255,.13);
+  --accent:#7cc0ff; --heat:#ffa463; --heat-bg:rgba(255,140,66,.2); --ok:#5fe08a; --error:#ff8b94; --warn:#ffd58a; --warn-bg:rgba(255,184,77,.17); --error-bg:rgba(255,90,100,.2);
+  --edge:rgba(255,255,255,.34); --edge-low:rgba(255,255,255,.07); --shade:rgba(0,0,0,.3); --bar:rgba(38,48,72,.5); --sheet:rgba(26,33,52,.8); --lit:rgba(255,255,255,.2);
+  --sky:linear-gradient(160deg,#0a1226,#101528 45%,#1b1220); --blob1:#1f55b5; --blob2:#a2431b; --blob3:#0e6b6b; --blob4:#4a2f9c; --idle:rgba(200,210,230,.32);
+} }
+html { min-height:100%; overflow-x:clip; background:var(--sky) fixed; }
+body { background:none; padding-top:0; font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif; -webkit-font-smoothing:antialiased; }
+body::before { content:""; position:fixed; inset:0; z-index:-1; pointer-events:none; opacity:.75; background:
+  radial-gradient(38vmax 34vmax at 8% 4%,var(--blob1),transparent 70%), radial-gradient(34vmax 30vmax at 96% 18%,var(--blob4),transparent 70%),
+  radial-gradient(40vmax 34vmax at 88% 92%,var(--blob2),transparent 70%), radial-gradient(36vmax 32vmax at 10% 96%,var(--blob3),transparent 70%), var(--sky); }
+h1 { font-size:26px; font-weight:700; letter-spacing:-.02em; } h2 { font-size:21px; font-weight:700; letter-spacing:-.015em; margin:28px 6px 12px; } h3 { font-weight:600; letter-spacing:-.01em; }
+
+/* Glass: a light top edge, a soft bottom one, and a shadow that lifts it. */
+.panel, .room, fieldset, .fan-card { background:linear-gradient(150deg,var(--lit),transparent 42%) border-box,var(--card); border:1px solid var(--border); border-radius:28px;
+  box-shadow:inset 0 1px 0 var(--edge),inset 0 -1px 0 var(--edge-low),0 12px 34px -10px var(--shade); }
+@media (prefers-color-scheme: dark) { .panel, .room, fieldset, .fan-card { background:linear-gradient(150deg,rgba(255,255,255,.1),transparent 45%) border-box,var(--card); } }
+.panel { padding:20px 22px; } .room { padding:18px 20px; transition:transform .2s,box-shadow .2s; } .rooms { gap:14px; }
+button.room:hover { border-color:var(--border); transform:translateY(-2px); } button.room:active { transform:scale(.985); }
+.room.heating { background:radial-gradient(120% 90% at 100% 0,rgba(255,150,70,.42),transparent 62%),linear-gradient(150deg,var(--lit),transparent 42%),var(--card); }
+@media (prefers-color-scheme: dark) { .room.heating { background:radial-gradient(120% 90% at 100% 0,rgba(255,130,50,.4),transparent 65%),linear-gradient(150deg,rgba(255,255,255,.1),transparent 45%),var(--card); } }
+.room.critical { border-color:var(--error); } .fan-card.running { border-color:var(--border); background:radial-gradient(120% 90% at 100% 0,color-mix(in srgb,var(--accent) 38%,transparent),transparent 62%),var(--card); }
+.big { font-size:40px; font-weight:600; letter-spacing:-.035em; } .fan-card .big { font-size:28px; letter-spacing:-.02em; }
+
+/* The floating bar. */
+header { position:sticky; top:0; z-index:5; margin:0 -8px 14px; padding:12px 8px; }
+header::before { content:""; position:absolute; inset:0 calc(50% - 50vw) -14px; z-index:-1; pointer-events:none; -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); -webkit-mask:linear-gradient(#000 60%,transparent); mask:linear-gradient(#000 60%,transparent); }
+nav, #control, #language, .switch { background:var(--bar); border:1px solid var(--border); border-radius:99px; box-shadow:inset 0 1px 0 var(--edge),0 6px 20px -8px var(--shade); }
+nav { flex-wrap:nowrap; gap:2px; padding:4px; } nav button { min-height:36px; border:0; border-radius:99px; background:none; box-shadow:none; white-space:nowrap; }
+nav button.on { color:var(--text); background:var(--lit); box-shadow:inset 0 1px 0 var(--edge),0 2px 8px -2px var(--shade); }
+.switch { padding:3px; gap:2px; overflow:visible; } .switch button { min-height:32px; border-radius:99px; background:none; box-shadow:none; }
+.switch .on { background:var(--lit); color:var(--text); box-shadow:inset 0 1px 0 var(--edge),0 2px 8px -2px var(--shade); }
+
+button { border-radius:99px; background:var(--card); box-shadow:inset 0 1px 0 var(--edge-low); transition:background .15s,transform .15s; }
+button:not(.room,.span):active { transform:scale(.97); } button.primary { background:var(--accent); border-color:transparent; color:#fff; box-shadow:inset 0 1px 0 rgba(255,255,255,.4); }
+@media (prefers-color-scheme: dark) { button.primary { color:#071427; } }
+.fan-card .buttons button.on { background:var(--lit); border-color:transparent; color:var(--text); }
+.toggle i { width:44px; height:26px; border-radius:13px; background:var(--idle); } .toggle i::after { width:22px; height:22px; top:2px; left:2px; background:#fff; box-shadow:0 2px 5px rgba(0,0,0,.25); }
+.toggle.on { border-color:var(--border); } .toggle.on i { background:#34c759; } .toggle.on i::after { left:20px; } .presence .toggle { padding-left:7px; }
+.device { padding:5px 11px 5px 8px; background:var(--bg); } .device.on { border-color:transparent; background:var(--heat-bg); }
+
+.steps li { border-radius:18px; background:var(--bg); padding:11px 15px; } .steps li.on { border-color:transparent; box-shadow:inset 0 0 0 1.5px var(--heat); }
+.bar { height:18px; border-radius:9px; } .bar i { border-radius:9px; background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 65%,transparent),var(--accent)); }
+.scale { height:10px; border-radius:5px; } .scale i { border-radius:5px; } .scale u { border-radius:1px; top:-3px; bottom:-3px; }
+.facts { gap:18px 22px; } .grid-state b { font-size:34px; letter-spacing:-.03em; }
+.spark path { stroke-width:2.5; } .frame .grid { stroke:var(--track); opacity:.7; } .frame .curve { stroke-width:2.5; stroke-linecap:round; }
+.track u { background:#fff; border-color:var(--text); } @media (prefers-color-scheme: dark) { .track u { background:#1a2136; border-color:#fff; } }
+button.span { border-radius:14px; background:none; box-shadow:none; } button.span:hover, button.span.on { background:var(--bg); }
+.times, .fields input, .fields select { background:var(--bg); } input, select { border-radius:14px; padding:8px 13px; font-family:inherit; } select option { color:#10151f; background:#fff; }
+.stepper { border-radius:99px; background:var(--bg); } .stepper button { background:none; box-shadow:none; }
+.item, .rows > div { border-color:var(--border); } .warning, .error { border-radius:20px; padding:13px 18px; }
+.tip { border-radius:18px; background:var(--sheet); -webkit-backdrop-filter:blur(20px) saturate(160%); backdrop-filter:blur(20px) saturate(160%); box-shadow:inset 0 1px 0 var(--edge),0 10px 30px -8px var(--shade); }
+dialog { border-radius:32px; background:var(--sheet); -webkit-backdrop-filter:blur(36px) saturate(170%); backdrop-filter:blur(36px) saturate(170%); box-shadow:inset 0 1px 0 var(--edge),0 30px 80px -20px rgba(0,0,0,.5); }
+dialog::backdrop { background:rgba(8,14,30,.35); } .sheet { padding:24px; } dialog fieldset { box-shadow:none; }
+.save { z-index:1; } dialog .sheet .save { background:#f3f6fd; border-radius:99px; }
+@media (prefers-color-scheme: dark) { dialog .sheet .save { background:#1a2136; } }
+#settings .save { padding:12px 16px; margin:0 -4px; border-radius:99px; background:var(--sheet); -webkit-backdrop-filter:blur(20px); backdrop-filter:blur(20px); }
+fieldset { padding:16px 20px 20px; margin-bottom:16px; } legend { float:left; width:100%; padding:0; margin-bottom:12px; font-size:17px; } legend + * { clear:both; }
+
+/* A phone: the tabs float at the bottom, within reach of the thumb. */
+@media (max-width:700px) {
+  body { padding:0 12px calc(92px + env(safe-area-inset-bottom)); } header { flex-wrap:nowrap; gap:8px; } h1 { font-size:21px; } #language { margin-left:auto; } #language button { min-width:36px; padding:0 8px; }
+  #control { min-height:38px; padding:0 12px 0 7px; font-size:14px; white-space:nowrap; } #control i { width:36px; height:22px; flex:none; } #control i::after { width:18px; height:18px; } #control.on i::after { left:16px; }
+  header::before { -webkit-backdrop-filter:none; backdrop-filter:none; } header { position:static; }
+  nav { position:fixed; z-index:6; left:12px; right:12px; bottom:calc(12px + env(safe-area-inset-bottom)); width:auto; padding:6px; overflow-x:auto; scrollbar-width:none; -webkit-backdrop-filter:blur(24px) saturate(180%); backdrop-filter:blur(24px) saturate(180%); }
+  nav::-webkit-scrollbar { display:none; } nav button { flex:1 0 auto; min-height:44px; padding:0 15px; }
+  .sheet { padding:20px 17px; } .panel { padding:16px; border-radius:24px; } .room, fieldset { border-radius:24px; } #error { margin-top:4px; }
+}
+@media (min-width:701px) { nav, #control, #language { -webkit-backdrop-filter:blur(24px) saturate(180%); backdrop-filter:blur(24px) saturate(180%); } }
+@media (prefers-reduced-transparency: reduce) { :root { --card:#fff; --sheet:#fff; --bar:#fff; } }
+@media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) { :root { --card:#1c2333; --sheet:#1c2333; --bar:#1c2333; } }
+@media (prefers-reduced-motion: reduce) { .room, button { transition:none; } button.room:hover, button.room:active, button:not(.room,.span):active { transform:none; } }

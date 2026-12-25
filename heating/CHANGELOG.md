@@ -1,3 +1,7 @@
+## 0.11.0
+- A new look, Glass: translucent cards over a soft background, a floating bar (at the bottom on a phone), light and dark
+- Settings, Look: Glass or Classic. The browser remembers the choice; Classic is the panel as it was
+
 ## 0.10.1
 - In the history the heat pump is coloured by its power: green up to 5 kW, yellow up to 7.5, red above, grey while its
   compressor rests. The borders are in the settings

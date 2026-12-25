@@ -321,6 +321,9 @@ const EN = {
 "уже выключено": "already off",
 "сначала включите": "turn it on first",
 
+"Вид панели": "Look",
+"Запоминается в этом браузере.": "Remembered in this browser.",
+
 "{} этаж": "Floor {}",
 "{} и {}": "{} and {}",
 
