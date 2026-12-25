@@ -26,7 +26,9 @@ DEFAULTS: dict[str, Any] = {
     "outdoor": [],               # entity ids; the median is used
     "frost_below": -5.0,         # the heat pump alone is not enough below this
     "heat_pump": {"switch": "", "power": "", "max_kw": 8.0, "outlet": "", "setpoint": "", "lag": 7.0, "lag_min": 60,
-                  "run_kw": 5.0, "eco_kw": 3.0, "mode": "", "eco_option": "ECO", "run_option": "Normal"},
+                  "run_kw": 5.0, "eco_kw": 3.0, "mode": "", "eco_option": "ECO", "run_option": "Normal",
+                  "levels_kw": [3.0, 5.0]},  # the history shows less as economy, more as boost
+    "wood": {"temp": "", "above": 40.0},  # a wood boiler that nobody switches: it works while it is this hot
     # stages_kw: the power of each stage; any combination may be on.
     "boiler": {"switches": [], "stage_switches": [], "power": "", "stages_kw": [8.0, 13.0], "night_below": -2.0, "by_day": False,
                "need_both": False},  # true: only when it is cold and the battery is late as well,
@@ -161,6 +163,12 @@ def validate(raw: Any) -> dict[str, Any]:
     hp["run_kw"] = _number(hp["run_kw"], "Обычная мощность насоса", 0.1, 100)
     hp["eco_kw"] = _number(hp["eco_kw"], "Мощность насоса в экономии", 0.1, 100)
     hp["lag_min"] = _number(hp["lag_min"], "Время отставания подачи", 0, 1440)
+    levels = hp["levels_kw"] if isinstance(hp["levels_kw"], list) else str(hp["levels_kw"] or "").replace(",", " ").split()
+    hp["levels_kw"] = [_number(v, "Границы режимов насоса", 0.1, 100) for v in levels]
+    if len(hp["levels_kw"]) != 2 or hp["levels_kw"][0] >= hp["levels_kw"][1]:
+        raise Invalid("Границы режимов насоса: нужны два числа по возрастанию")
+    s["wood"]["temp"] = _entity(s["wood"]["temp"], "Дровяной котёл")
+    s["wood"]["above"] = _number(s["wood"]["above"], "Дровяной котёл", 20, 90)
     boiler["switches"] = _entities(boiler["switches"], "Котёл")
     hp["mode"] = _entity(hp["mode"], "Режим насоса")
     for key in ("eco_option", "run_option"):

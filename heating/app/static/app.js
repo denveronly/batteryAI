@@ -143,7 +143,8 @@ function tile(r) {
 }
 // --- History: temperatures of all rooms and, on the same time axis, when each source ran.
 // The layout follows temp-range-card by Martin Weber (github.com/mawmawmawm/temp-range-card).
-const LANES = { speed1: T`Скорость 1`, speed2: T`Скорость 2`, speed3: T`Скорость 3`, run: T`Работа`, turbo: "Turbo", thermostat: T`Отопление`, pump: T`Тепловой насос`, boiler: T`Реле котла`, ...SHORT };
+const LANES = { speed1: T`Скорость 1`, speed2: T`Скорость 2`, speed3: T`Скорость 3`, run: T`Работа`, turbo: "Turbo", thermostat: T`Отопление`, pump: T`Тепловой насос`, boiler: T`Электрокотёл Tenko`, wood: T`Дровяной котёл`, ...SHORT };
+const LEVELS = [[T`ждёт`, "var(--idle)"], ["ECO", "var(--ok)"], ["Normal", "var(--yellow)"], ["Boost", "var(--error)"]];
 const whole = (v) => v == null ? "—" : String(Math.round(v));
 const makeHistory = (own) => ({ box: el("div", { className: "panel history" }), past: null, hours: 24, picked: null, error: "", ...own });
 const heating = makeHistory({
@@ -206,9 +207,11 @@ function renderHistory(h = heating) {
   const draw = (lane, color, name) => {
     const group = svg("g", { class: name && picked && picked !== name ? "dim" : "" });
     group.append(text(LANES[lane.kind], color ? 16 : 0, at + 1), svg("line", { class: "grid", x1: left, x2: width - right, y1: at - 3, y2: at - 3 }));
-    for (const [a, b] of lane.runs) {
-      const bar = svg("rect", { x: x(a), y: at - 8, width: Math.max(3, x(b) - x(a)), height: 10, rx: 3, fill: color || "var(--muted)" });
-      const title = svg("title"); title.textContent = `${LANES[lane.kind]}: ${clock(a, hours > 24)}–${clock(b)}, ${lasting(b - a)}`;
+    // The heat pump is coloured by its power; where that is unknown the plain bar shows.
+    const pieces = [...lane.runs.map(([a, b]) => [a, b, color || "var(--muted)", LANES[lane.kind]]), ...(lane.levels || []).map(([a, b, level]) => [a, b, LEVELS[level][1], `${LANES[lane.kind]}, ${LEVELS[level][0]}`])];
+    for (const [i, [a, b, fill, what]] of pieces.entries()) {
+      const bar = svg("rect", { x: x(a), y: at - 8, width: Math.max(i < lane.runs.length ? 3 : 1, x(b) - x(a)), height: 10, rx: lane.levels ? 0 : 3, fill });
+      const title = svg("title"); title.textContent = `${what}: ${clock(a, hours > 24)}–${clock(b)}, ${lasting(b - a)}`;
       bar.append(title); group.append(bar);
     }
     if (!lane.known || lane.gone) group.append(text(lane.known ? T`нет связи` : T`истории ещё нет`, left + 6, at + 1, { class: "idle" }));
@@ -274,7 +277,8 @@ function renderHistory(h = heating) {
   const chosen = past.rooms.find((r) => r.name === picked), times = chosen && el("div", { className: "times" }, el("b", { textContent: h === heating ? T`${chosen.name}: когда грелось` : T`${chosen.name}: когда работало` }),
     chosen.lanes.map((l) => el("div", {}, el("span", { textContent: `${LANES[l.kind]}: ` }), el("span", { className: "muted", textContent: l.runs.length
       ? T`${lasting(l.runs.reduce((sum, [a, b]) => sum + b - a, 0))} всего. ${l.runs.slice(-12).map(([a, b]) => `${clock(a, hours > 24)}–${past.to - b < 60 ? T`сейчас` : clock(b)}`).join(", ")}${l.runs.length > 12 ? T` (последние 12 из ${l.runs.length})` : ""}` : !l.known ? T`истории ещё нет` : l.gone ? T`нет связи` : T`не включалось` }))));
-  box.replaceChildren(head, frame, el("div", { className: "muted small" }, past.outages.length ? T`Серый фон: не было света. ` : "", h === heating ? T`Полосы показывают реальную работу, а не план. Нажмите на комнату, чтобы выделить её.` : T`Нажмите на название, чтобы выделить его.`),
+  const pumps = past.sources.some((l) => l.levels && l.levels.length) && el("div", { className: "muted small legend" }, T`Тепловой насос:`, LEVELS.map(([name, color]) => { const key = el("i"); key.style.background = color; return el("span", {}, key, name); }));
+  box.replaceChildren(head, frame, pumps || "", el("div", { className: "muted small" }, past.outages.length ? T`Серый фон: не было света. ` : "", h === heating ? T`Полосы показывают реальную работу, а не план. Нажмите на комнату, чтобы выделить её.` : T`Нажмите на название, чтобы выделить его.`),
     ...rows, h.extra() || "", times || "", h.error ? el("p", { className: "muted", textContent: h.error }) : "");
 }
 function renderHome() {
@@ -424,9 +428,10 @@ const GENERAL = [
   [T`Тариф`, "tariff", [["night", T`Ночной тариф`, "text"], ["night_price", T`Цена ночью`], ["day_price", T`Цена днём`]]],
   [T`Сеть`, "grid", [["limit_kw", T`Лимит, кВт`], ["margin_kw", T`Запас до лимита, кВт`], ["phase_limit_kw", T`Лимит на фазу, кВт`], ["power", T`Потребление от сети`, E],
     ["phase_a", T`Фаза A`, E], ["phase_b", T`Фаза B`, E], ["phase_c", T`Фаза C (можно пусто)`, E], ["status", T`Есть ли сеть (on/off)`, E], ["soc", T`Заряд батареи`, E]]],
-  [T`Тепловой насос`, "heat_pump", [["switch", T`Включение`, E], ["power", T`Мощность`, E], ["max_kw", T`Максимум, кВт`], ["run_kw", T`Обычно берёт, кВт`], ["eco_kw", T`В экономии берёт, кВт`], ["mode", T`Режим насоса`, E], ["eco_option", T`Название экономного режима`, "text"], ["run_option", T`Обычный режим, если свой неизвестен`, "text"],
+  [T`Тепловой насос`, "heat_pump", [["switch", T`Включение`, E], ["power", T`Мощность`, E], ["max_kw", T`Максимум, кВт`], ["run_kw", T`Обычно берёт, кВт`], ["eco_kw", T`В экономии берёт, кВт`], ["mode", T`Режим насоса`, E], ["eco_option", T`Название экономного режима`, "text"], ["run_option", T`Обычный режим, если свой неизвестен`, "text"], ["levels_kw", T`На графике: ECO до, Normal до, кВт`],
     ["outlet", T`Температура подачи`, E], ["setpoint", T`Уставка подачи`, E], ["lag", T`Не хватает, если подача ниже уставки на, °`], ["lag_min", T`и это длится дольше, мин`]]],
   [T`Электрокотёл`, "boiler", [["switches", T`Выключатели, через запятую`, E], ["stage_switches", T`Выключатели ступеней по порядку`, E], ["power", T`Мощность`, E], ["stages_kw", T`Мощность ступеней, кВт, через запятую`], ["night_below", T`Подключать ночью, если на улице холоднее, °`], ["need_both", T`Нужно и то и другое: холодно и батарея не успевает`, YES], ["by_day", T`Днём, если комната холоднее минимума`, YES]]],
+  [T`Дровяной котёл`, "wood", [["temp", T`Температура котла`, E], ["above", T`Работает, если теплее, °`]]],
   [T`Чем управлять`, "control", [["thermostats", T`Термостаты`, YES], ["heat_pump", T`Тепловой насос`, YES], ["boiler", T`Электрокотёл`, YES], ["banya", T`Насос бани`, YES], ["water", T`ТЭН горячей воды`, YES],
     ["manual_hours", T`Ручные изменения не трогать, ч`]]],
   [T`Измерение мощности`, "learn", [["apply", T`Брать измеренное вместо введённого`, YES], ["tests", T`Ненадолго включать, чтобы измерить`, YES]]],

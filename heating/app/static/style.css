@@ -106,3 +106,6 @@ nav { flex-wrap:wrap; } #tabs { display:contents; }
 svg.fan { width:30px; height:30px; color:var(--muted); } svg.fan.on { color:var(--accent); } svg.fan.on g { transform-origin:12px 12px; animation:turn 2.5s linear infinite; }
 @keyframes turn { to { transform:rotate(360deg); } } @media (prefers-reduced-motion: reduce) { svg.fan.on g { animation:none; } }
 #view .rooms { margin:12px 0; }
+:root { --idle:color-mix(in srgb,var(--muted) 45%,var(--card)); }
+.legend { display:flex; flex-wrap:wrap; gap:4px 14px; margin:4px 0; } .legend i { display:inline-block; width:12px; height:8px; margin-right:5px; border-radius:2px; }
+:root { --yellow:#d9b100; } @media (prefers-color-scheme: dark) { :root { --yellow:#f2d13c; } }

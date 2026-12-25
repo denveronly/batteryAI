@@ -8,6 +8,7 @@ from typing import Any
 from engine import is_on
 
 HOURS = (12, 24, 72)
+IDLE_KW = 0.4  # the heat pump is on, but its compressor rests
 POINTS = 288  # per line; longer series are averaged
 MERGE = 120  # s; a source that drops out for less than this is drawn as one run
 
@@ -59,8 +60,26 @@ def runs(entity: str, rows: list[dict[str, Any]], start: float, end: float, acti
     return out
 
 
+def levels(rows: list[dict[str, Any]], ran: list[list[int]], start: float, end: float, borders: list[float]) -> list[list[int]]:
+    """[[from, to, level], …] inside the runs: 0 idle, 1 economy, 2 normal, 3 boost, from the mean power of each step."""
+    unit = next((u for row in rows if (u := (row.get("attributes") or {}).get("unit_of_measurement"))), "W")
+    scale = 1.0 if unit == "kW" else 0.001
+    step, out = (end - start) / POINTS, []
+    for t, value in series(rows, start, end, low=-1, high=1e6):
+        level = None if value is None else 0 if value * scale < IDLE_KW else 1 + sum(value * scale >= b for b in borders)
+        for x, y in ran if level is not None else ():
+            a, b = max(x, t - step / 2), min(y, t + step / 2)
+            if a >= b:
+                continue
+            if out and out[-1][2] == level and a - out[-1][1] <= 1:
+                out[-1][1] = round(b)
+            else:
+                out.append([round(a), round(b), level])
+    return out
+
+
 def entities(settings: dict[str, Any]) -> list[str]:
-    ids = [settings["heat_pump"]["switch"], settings["grid"]["status"], *settings["boiler"]["switches"]]
+    ids = [settings["heat_pump"]["switch"], settings["heat_pump"]["power"], settings["wood"]["temp"], settings["grid"]["status"], *settings["boiler"]["switches"]]
     for room in settings["rooms"]:
         ids += [*room["sensors"], room["thermostat"], *(d["entity"] for d in room["devices"])]
     return sorted({e for e in ids if e})
@@ -92,9 +111,27 @@ def build(settings: dict[str, Any], rows: Rows, start: float, end: float) -> dic
         return found
 
     pump = settings["heat_pump"]["switch"]
+
+    def pump_lane() -> dict[str, Any]:
+        """With the power known, every run is split by how hard the pump works."""
+        found, meter = lane("pump", pump), settings["heat_pump"]["power"]
+        if rows.get(meter):
+            found["levels"] = levels(rows[meter], found["runs"], start, end, settings["heat_pump"]["levels_kw"])
+        return found
+
+    def wood_lane(entity: str, above: float) -> dict[str, Any]:
+        def hot(row: dict[str, Any]) -> bool:
+            try:
+                return float(row["state"]) > above
+            except (KeyError, TypeError, ValueError):
+                return False
+        return {**lane("wood", entity), "runs": runs(entity, rows.get(entity, []), start, end, hot)}
+
+    wood = settings["wood"]
     return {
         "from": round(start), "to": round(end), "rooms": rooms,
-        "sources": ([lane("pump", pump)] if pump else []) + [boiler_lane(e) for e in settings["boiler"]["switches"]],
+        "sources": ([pump_lane()] if pump else []) + [boiler_lane(e) for e in settings["boiler"]["switches"]]
+                   + ([wood_lane(wood["temp"], wood["above"])] if wood["temp"] else []),
         "outages": dark,
     }
 

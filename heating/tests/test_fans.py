@@ -72,3 +72,17 @@ def test_history_by_speed_without_the_surge():
     assert [lane["runs"] for lane in gree["lanes"]] == [[[1000, 3000]], [[3000, 5000]], []]
     assert bath["lanes"][0]["runs"] == [[2000, 2600]]
     assert leo["lanes"][0]["gone"] and not leo["lanes"][1]["known"]
+
+
+def test_pump_levels_and_the_wood_boiler():
+    import history
+    at = lambda s: datetime.fromtimestamp(s, timezone.utc).isoformat()  # noqa: E731
+    row = lambda s, state: {"state": state, "last_updated": at(s), "attributes": {"unit_of_measurement": "W"}}  # noqa: E731
+    s = settings()
+    s["heat_pump"]["levels_kw"], s["wood"] = [3, 5], {"temp": "sensor.wood", "above": 40}
+    s = validate(s)
+    rows = {"switch.hp": [row(0, "on"), row(28800, "off")], "sensor.hp": [row(0, "100"), row(7200, "2500"), row(14400, "4000"), row(21600, "6500")],
+            "sensor.wood": [row(0, "25"), row(3600, "41"), row(7200, "unavailable"), row(9000, "40")]}
+    pump, _, wood = history.build(s, rows, 0, 86400)["sources"]
+    assert pump["levels"] == [[0, 7200, 0], [7200, 14400, 1], [14400, 21600, 2], [21600, 28800, 3]]
+    assert wood["runs"] == [[3600, 7200]]
