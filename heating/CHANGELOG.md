@@ -1,3 +1,6 @@
+## 0.12.1
+- Shorter names of the floor temperatures: Night, Cold Night, Day, Cold night Δ; what each means is in its tooltip
+
 ## 0.12.0
 - A click on a room shows only temperatures, all of them at once and only those that matter for each device
 - Names, entities, powers and hours of rooms and devices are on the Settings tab, a room at a time

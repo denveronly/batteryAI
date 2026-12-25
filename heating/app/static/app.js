@@ -355,16 +355,24 @@ async function save(settings, note) {
 
 // --- One room
 const EXTRA = {
-  set_night: [T`Уставка ночью, °`], set_cold: [T`Уставка в холодную ночь, °`, T`как обычной ночью`], cold_below: [T`Холодная ночь: не теплее, °`, T`не задано`], set_day: [T`Уставка днём, °`],
+  set_night: [T`Ночь, °`, "", T`Сколько держит пол ночью, когда комнате нужно тепло`],
+  set_cold: [T`Холодная ночь, °`, T`как обычной ночью`, T`То же в холодную ночь`],
+  set_day: [T`День, °`, "", T`Сколько держит днём и когда греть не нужно`],
+  cold_below: [T`Холодная ночь Δ, °`, T`не задано`, T`Ночь считается холодной, если на улице столько градусов или меньше`],
   on_below: [T`Включать при, °`, T`по цели комнаты`], off_above: [T`Выключать при, °`, T`по цели комнаты`], outdoor_max: [T`Только если на улице не теплее, °`, T`при любой`],
 };
 // The temperatures that matter for this device. Another one is shown too once it is set; the rest wait in Settings.
 function temperatures(device) {
   const main = !device.entity.startsWith("climate.") ? ["on_below", "off_above", "outdoor_max"]
-    : device.kind === "ac" ? ["set_night", "outdoor_max"] : ["set_night", "set_cold", "cold_below", "set_day"];
+    : device.kind === "ac" ? ["set_night", "outdoor_max"] : ["set_night", "set_cold", "set_day", "cold_below"];
   return Object.keys(EXTRA).filter((key) => main.includes(key) || device[key] != null && device[key] !== "");
 }
-const degrees = (device, keys) => keys.map((key) => field(device, key, device.kind === "ac" && key === "set_night" ? T`Уставка, °` : EXTRA[key][0], "", EXTRA[key][1]));
+const degrees = (device, keys) => keys.map((key) => {
+  const [title, empty, about = ""] = EXTRA[key], air = device.kind === "ac" && key === "set_night";
+  const label = field(device, key, air ? T`Уставка, °` : title, "", empty);
+  if (!air) label.title = about;
+  return label;
+});
 const newDevice = () => ({ entity: "", kind: "heater", kw: 1, power: "", phase: "", control: true, learn: true, keep: false, window: "", ...Object.fromEntries(Object.keys(EXTRA).map((key) => [key, null])) });
 const newRoom = () => ({ name: "", floor: "", priority: form.rooms.length + 1, target: 21, minimum: 18, night_boost: 0, primary: false, presence: false, occupied: true, sensors: [], thermostat: "", devices: [] });
 
