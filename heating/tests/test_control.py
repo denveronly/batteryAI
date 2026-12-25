@@ -290,6 +290,18 @@ def test_a_late_report_of_our_own_release_is_not_a_person():
         assert h.state("switch.kid") == "off" and "switch.kid" in h.controller.data["manual"]
 
 
+def test_pump_mode_chosen_by_a_person_during_an_update_stays():
+    for minutes, stays in ((2, True), (30, False)):  # after a long stop it is nobody's choice
+        h = House(kid=23, bed=25, office=23, out=8)  # everything is warm: economy
+        h.minute(5)
+        assert h.state("select.hp") == "ECO"
+        h.controller = Controller(json.loads(json.dumps(h.controller.data)))
+        h.set("select.hp", "Boost")
+        h.now += timedelta(minutes=minutes)
+        h.minute(1)
+        assert ("select.hp" in h.controller.data["manual"]) == stays, minutes
+
+
 def test_a_person_may_answer_within_the_first_minute():
     h = House(now=DAY, kid=23, bed=23, office=23, out=8)
     h.set("switch.kid", "on")

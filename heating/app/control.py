@@ -21,6 +21,7 @@ TRIES = 3
 RETRY_AFTER = 15 * 60
 SETTLE = 90        # s a device may take to report the new state
 RELEASED = 5 * 60  # after a stop: how long our own switching off may still be reported
+RESTART = 10 * 60  # a stop no longer than this is an update: the pump mode ordered before it still counts
 PUMP_PAUSE = 10 * 60  # the compressor is not switched on or off more often
 
 
@@ -217,6 +218,11 @@ class Controller:
         if mode not in (None, "unknown", "unavailable", hp["eco_option"]) and hp["mode"] not in manual:
             kept["pump_mode"] = mode  # the person's own mode, to return to after economy
 
+        # Nothing here changes the pump's mode on a stop, so another mode after a short one is a person's.
+        ours = kept.pop("mode_ours", None)
+        if ours and hp["mode"] not in orders and ts - ours["ts"] < RESTART and mode not in (None, "unknown", "unavailable", ours["wish"]):
+            orders[hp["mode"]] = {"wish": ours["wish"], "ts": ours["ts"], "tries": 1, "ok": True}
+
         wanted = targets(settings, plan, states, kept)
         if test:
             wanted = self._with_test(wanted, test, states)
@@ -287,6 +293,9 @@ class Controller:
                     kept.update(pump_ts=ts, pump_off=True)
             orders[entity] = {"wish": target.wish, "ts": ts, "tries": 1, "ok": False}
             send.append(target)
+        order = orders.get(hp["mode"])
+        if order and order["ok"]:
+            kept["mode_ours"] = {"wish": order["wish"], "ts": ts}
         return send, events
 
     def release(self, settings: dict[str, Any], states: States, ts: float) -> list[Target]:

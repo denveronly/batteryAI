@@ -1,3 +1,6 @@
+## 0.13.2
+- A heat pump mode chosen by a person right before or during an update is left alone, as at any other time
+
 ## 0.13.1
 - The "People in" switches are on the cards of their rooms, in place of the small temperature lines
 
