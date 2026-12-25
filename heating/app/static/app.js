@@ -297,7 +297,7 @@ function renderHome() {
     ...p.warnings.map((w) => el("div", { className: "warning", textContent: w })), heating.box, learned() || "", system(p), recent() || "",
     el("div", { className: "floors" }, order.map((floor) => group(el("h2", { textContent: floor || T`Комнаты` }), el("div", { className: "rooms" }, floors.get(floor).map(tile)))), buildings(p).length ? group(...buildings(p)) : ""), ...homeViews(),
     p.rooms.length ? el("p", { className: "muted small", textContent: T`Оранжевым отмечено то, что должно греть по плану. Нажмите на комнату, чтобы увидеть причины и поменять настройки.` })
-      : el("div", { className: "panel" }, el("p", { textContent: T`Комнат пока нет.` }), el("button", { type: "button", className: "primary", textContent: T`Добавить комнату`, onclick: () => showRoom(null) })));
+      : el("div", { className: "panel" }, el("p", { textContent: T`Комнат пока нет.` }), el("button", { type: "button", className: "primary", textContent: T`Добавить комнату`, onclick: async () => { await showTab("settings"); addRoom(); renderSettings(); } })));
   renderHistory();
 }
 
@@ -312,11 +312,11 @@ function hint(value) {
     : ids.map((id) => `${known(id).name || id}: ${known(id).state}`).join("; ");
   return note;
 }
-function field(target, key, title, kind) {
+function field(target, key, title, kind, empty = "") {
   if (kind === YES) return flag(target, key, title);
   const value = target[key], text = Array.isArray(value) ? value.join(", ") : value ?? "";
   let note = kind === E ? hint(text) : null;
-  const input = el("input", { value: text, oninput: (e) => {
+  const input = el("input", { value: text, placeholder: empty, oninput: (e) => {
     target[key] = e.target.value;
     if (note) { const next = hint(e.target.value); note.replaceWith(next); note = next; }
   } });
@@ -354,9 +354,18 @@ async function save(settings, note) {
 }
 
 // --- One room
-const EXTRA = [["on_below", T`Включать при, °`], ["off_above", T`Выключать при, °`], ["outdoor_max", T`Только если на улице не теплее, °`],
-  ["set_day", T`Уставка днём, °`], ["set_night", T`Уставка ночью, °`], ["set_cold", T`Уставка в холодную ночь, °`], ["cold_below", T`Холодная ночь: не теплее, °`]];
-const newDevice = () => ({ entity: "", kind: "heater", kw: 1, power: "", phase: "", control: true, learn: true, keep: false, window: "", ...Object.fromEntries(EXTRA.map(([key]) => [key, null])) });
+const EXTRA = {
+  set_night: [T`Уставка ночью, °`], set_cold: [T`Уставка в холодную ночь, °`, T`как обычной ночью`], cold_below: [T`Холодная ночь: не теплее, °`, T`не задано`], set_day: [T`Уставка днём, °`],
+  on_below: [T`Включать при, °`, T`по цели комнаты`], off_above: [T`Выключать при, °`, T`по цели комнаты`], outdoor_max: [T`Только если на улице не теплее, °`, T`при любой`],
+};
+// The temperatures that matter for this device. Another one is shown too once it is set; the rest wait in Settings.
+function temperatures(device) {
+  const main = !device.entity.startsWith("climate.") ? ["on_below", "off_above", "outdoor_max"]
+    : device.kind === "ac" ? ["set_night", "outdoor_max"] : ["set_night", "set_cold", "cold_below", "set_day"];
+  return Object.keys(EXTRA).filter((key) => main.includes(key) || device[key] != null && device[key] !== "");
+}
+const degrees = (device, keys) => keys.map((key) => field(device, key, device.kind === "ac" && key === "set_night" ? T`Уставка, °` : EXTRA[key][0], "", EXTRA[key][1]));
+const newDevice = () => ({ entity: "", kind: "heater", kw: 1, power: "", phase: "", control: true, learn: true, keep: false, window: "", ...Object.fromEntries(Object.keys(EXTRA).map((key) => [key, null])) });
 const newRoom = () => ({ name: "", floor: "", priority: form.rooms.length + 1, target: 21, minimum: 18, night_boost: 0, primary: false, presence: false, occupied: true, sensors: [], thermostat: "", devices: [] });
 
 function stepper(room, key, title, step, low, high, show) {
@@ -388,44 +397,70 @@ function decisions(r) {
     T`${capital(r.thermostat.reason)}. Сейчас стоит ${deg(r.thermostat.setpoint)}`]);
   return el("div", { className: "rows" }, rows.sort((a, b) => Boolean(b[0]) - Boolean(a[0])).map(([on, name, title, text]) => row(name, on, title, text)));
 }
+// Only temperatures here; names, entities and powers are in Settings.
 async function showRoom(name) {
   const dialog = $("room");
   try { await loadSettings(); } catch { showError(T`Настройки не загрузились.`); return; }
-  const draft = structuredClone(form);
-  let room = draft.rooms.find((r) => r.name === name);
-  if (!room) { room = newRoom(); draft.rooms.push(room); }
+  const draft = structuredClone(form), room = draft.rooms.find((r) => r.name === name);
+  if (!room) { showError(T`Этой комнаты уже нет в настройках.`); return; }
   openRoom = room;
   const live = data.plan && data.plan.rooms.find((r) => r.name === name);
   const note = el("span", { className: "muted", role: "status" });
-  const devices = el("div");
-  const drawDevices = () => devices.replaceChildren(...room.devices.map((device, i) => el("fieldset", {}, el("legend", { textContent: KINDS[device.kind] }),
-    el("div", { className: "fields" }, choice(device, "kind", T`Что это`, KINDS), field(device, "entity", T`Чем включается`, E), field(device, "kw", T`Мощность, кВт`)),
-    el("details", {}, el("summary", { textContent: T`Часы, пороги и уставки` }), el("div", { className: "fields" },
-      field(device, "window", T`Часы работы, пусто = ночной тариф`, "text"), EXTRA.map(([key, title]) => field(device, key, title)),
-      flag(device, "control", T`Управлять`), flag(device, "learn", T`Брать измеренную мощность`), flag(device, "keep", T`Без света греть до последнего`), field(device, "power", T`Счётчик мощности`, E), choice(device, "phase", T`Фаза`, { "": T`не знаю`, a: "A", b: "B", c: "C" }))),
-    el("button", { type: "button", textContent: T`Убрать устройство`, onclick: () => { room.devices.splice(i, 1); drawDevices(); } }))),
-    el("button", { type: "button", textContent: T`Добавить устройство`, onclick: () => { room.devices.push(newDevice()); drawDevices(); } }));
-  drawDevices();
-  const remove = el("button", { type: "button", textContent: T`Удалить комнату`, onclick: async () => {
-    if (remove.textContent !== T`Точно удалить?`) { remove.textContent = T`Точно удалить?`; return; }
-    draft.rooms.splice(draft.rooms.indexOf(room), 1);
-    if (await save(draft, note)) dialog.close();
-  } });
-  const sheet = el("div", { className: "sheet" },
-    el("div", { className: "top" }, el("h3", { textContent: name || T`Новая комната` }), el("button", { type: "button", textContent: T`Закрыть`, onclick: () => dialog.close() })),
+  dialog.replaceChildren(el("div", { className: "sheet" },
+    el("div", { className: "top" }, el("h3", { textContent: name }), el("button", { type: "button", textContent: T`Закрыть`, onclick: () => dialog.close() })),
     live && el("div", {}, el("span", { className: "big", textContent: deg(live.temperature) }), " ", el("span", { className: "muted", textContent: status(live) })),
     live && chart(pointsOf(name), live), live && decisions(live),
     el("div", { className: "steppers" }, stepper(room, "target", T`Цель`, 0.5, 5, 35, deg), stepper(room, "minimum", T`Минимум`, 0.5, 5, 35, deg),
-      stepper(room, "priority", T`Очередь, 1 = первая`, 1, 1, 99, String)),
-    el("details", { open: !name }, el("summary", { textContent: T`Датчики, термостат и устройства` }),
-      el("div", { className: "fields" }, field(room, "name", T`Название`, "text"), field(room, "floor", T`Этаж`, "text"), field(room, "night_boost", T`Ночью теплее на, °`),
-        flag(room, "primary", T`Главная комната: греть первой`), flag(room, "presence", T`Показывать переключатель «есть люди»`),
-        field(room, "thermostat", T`Термостат отопления`, E), field(room, "sensors", T`Датчики температуры, через запятую`, E)),
-      el("h2", { textContent: T`Устройства` }), devices),
+      stepper(room, "night_boost", T`Ночью теплее на`, 0.5, 0, 5, deg), stepper(room, "priority", T`Очередь, 1 = первая`, 1, 1, 99, String)),
+    room.devices.map((device) => el("fieldset", {}, el("legend", { textContent: KINDS[device.kind] }), el("div", { className: "fields" }, degrees(device, temperatures(device))))),
     el("div", { className: "actions save" }, el("button", { type: "button", className: "primary", textContent: T`Сохранить`, onclick: async () => { if (await save(draft, note)) dialog.close(); } }),
-      name && remove, note));
-  dialog.replaceChildren(sheet);
+      el("button", { type: "button", textContent: T`Названия и сущности`, onclick: () => { dialog.close(); configure(name); } }), note)));
   dialog.showModal();
+}
+// What a room consists of, on the Settings tab. Saved with the rest of the tab.
+const unfolded = new Set();
+// The English name is kept under the room's own name, so on saving it follows a renaming.
+const englishNames = new WeakMap();
+function nameInEnglish() {
+  const rooms = form.rooms.filter((r) => englishNames.has(r));
+  for (const r of rooms) delete form.english[englishNames.get(r).before];
+  for (const r of rooms) { const names = englishNames.get(r); form.english[r.name.trim()] = names.english; names.before = r.name.trim(); }
+}
+async function configure(name) {
+  unfolded.add(name);
+  await showTab("settings");
+  const box = [...document.querySelectorAll("#settings details.config")].find((d) => d.dataset.room === name);
+  if (box) box.scrollIntoView({ block: "start" });
+}
+function addRoom() {
+  form.rooms.push(newRoom());
+  unfolded.add("");
+}
+function roomConfig(room, redraw) {
+  const devices = el("div");
+  const draw = () => devices.replaceChildren(...room.devices.map((device, i) => {
+    const shown = temperatures(device), rest = Object.keys(EXTRA).filter((key) => !shown.includes(key));
+    return el("fieldset", {}, el("legend", { textContent: KINDS[device.kind] }), el("div", { className: "fields" },
+      choice(device, "kind", T`Что это`, KINDS), field(device, "entity", T`Чем включается`, E), field(device, "kw", T`Мощность, кВт`), field(device, "power", T`Счётчик мощности`, E),
+      field(device, "window", T`Часы работы`, "text", T`ночной тариф`), flag(device, "control", T`Управлять`), flag(device, "learn", T`Брать измеренную мощность`),
+      flag(device, "keep", T`Без света греть до последнего`), choice(device, "phase", T`Фаза`, { "": T`не знаю`, a: "A", b: "B", c: "C" })),
+      el("details", {}, el("summary", { textContent: T`Редкие температурные условия` }), el("div", { className: "fields" }, degrees(device, rest))),
+      el("button", { type: "button", textContent: T`Убрать устройство`, onclick: () => { room.devices.splice(i, 1); draw(); } }));
+  }), el("button", { type: "button", textContent: T`Добавить устройство`, onclick: () => { room.devices.push(newDevice()); draw(); } }));
+  draw();
+  if (!englishNames.has(room)) englishNames.set(room, { before: room.name, english: form.english[room.name] || "" });
+  const remove = el("button", { type: "button", textContent: T`Удалить комнату`, onclick: () => {
+    if (remove.textContent !== T`Точно удалить?`) { remove.textContent = T`Точно удалить?`; return; }
+    form.rooms.splice(form.rooms.indexOf(room), 1); redraw(T`Комната удалится после «Сохранить».`);
+  } });
+  const key = room.name, box = el("details", { className: "config", open: unfolded.has(key), ontoggle: (e) => { if (e.target === box) unfolded[box.open ? "add" : "delete"](key); } },
+    el("summary", { textContent: key ? `${room.priority}. ${tr(key)}` : T`Новая комната` }),
+    el("div", { className: "fields" }, field(room, "name", T`Название`, "text"), field(englishNames.get(room), "english", T`Название по-английски`, "text"), field(room, "floor", T`Этаж`, "text"),
+      flag(room, "primary", T`Главная комната: греть первой`), flag(room, "presence", T`Показывать переключатель «есть люди»`),
+      field(room, "thermostat", T`Термостат отопления`, E), field(room, "sensors", T`Датчики температуры, через запятую`, E)),
+    devices, remove);
+  box.dataset.room = key;
+  return box;
 }
 
 // --- Settings of the whole house
@@ -459,16 +494,16 @@ function renderSettings(message = "") {
       el("div", { className: "switch", role: "group", ariaLabel: T`Вид панели` }, [["glass", "Glass"], ["classic", "Classic"]].map(([value, name]) =>
         el("button", { type: "button", className: LOOK === value ? "on" : "", ariaPressed: String(LOOK === value), textContent: name,
           onclick: () => { try { localStorage.setItem("look", value); } catch { /* stays as it is */ } location.reload(); } }))), el("span", { className: "muted small", textContent: T`Запоминается в этом браузере.` }))),
-    el("fieldset", {}, el("legend", { textContent: T`Комнаты` }), el("div", { className: "actions" },
-      form.rooms.map((r) => el("button", { type: "button", textContent: `${r.priority}. ${tr(r.name)}`, onclick: () => showRoom(r.name) })),
-      el("button", { type: "button", className: "primary", textContent: T`Добавить комнату`, onclick: () => showRoom(null) }))),
+    el("fieldset", {}, el("legend", { textContent: T`Комнаты: названия и сущности` }), el("p", { className: "muted small", textContent: T`Температуры меняются на вкладке «Дом»: нажмите на комнату.` }),
+      form.rooms.map((r) => roomConfig(r, renderSettings)),
+      el("button", { type: "button", className: "primary", textContent: T`Добавить комнату`, onclick: () => { addRoom(); renderSettings(T`Заполните новую комнату и нажмите «Сохранить».`); } })),
     ...GENERAL.map(([title, group, fields]) => el("fieldset", {}, el("legend", { textContent: title }),
       el("div", { className: "fields" }, fields.map(([key, name, kind]) => field(group ? form[group] : form, key, name, kind))))),
     el("fieldset", {}, el("legend", { textContent: T`Копия настроек` }), el("div", { className: "actions" },
       el("button", { type: "button", textContent: T`Скачать файл`, onclick: download }),
       el("label", {}, T`Загрузить из файла`, el("input", { type: "file", accept: ".json", onchange: (e) => upload(e, note) })))),
     el("div", { className: "actions save" }, el("button", { type: "button", className: "primary", textContent: T`Сохранить`,
-      onclick: async () => { if (await save(form, note)) renderSettings(T`Сохранено`); } }), note));
+      onclick: async () => { nameInEnglish(); if (await save(form, note)) renderSettings(T`Сохранено`); } }), note));
 }
 function download() {
   const link = el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(form, null, 1)], { type: "application/json" })), download: "heating-settings.json" });
@@ -667,7 +702,7 @@ async function showTab(tab, title = null) {
   if (tab === "settings") try { await loadSettings(); renderSettings(); } catch { showError(T`Настройки не загрузились.`); }
 }
 document.querySelectorAll("nav > button").forEach((button) => button.addEventListener("click", () => showTab(button.dataset.tab)));
-$("room").addEventListener("close", () => { openRoom = null; if (!$("settings").hidden) renderSettings(); });
+$("room").addEventListener("close", () => { openRoom = null; });
 const TABS = { home: T`Дом`, log: T`Журнал`, settings: T`Настройки` };
 document.documentElement.lang = RUSSIAN ? "ru" : "en";
 document.querySelectorAll("nav > button").forEach((button) => { button.textContent = TABS[button.dataset.tab]; });

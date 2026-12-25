@@ -112,3 +112,6 @@ svg.fan { width:30px; height:30px; color:var(--muted); } svg.fan.on { color:var(
 @media (min-width:1400px) { body { padding-left:28px; padding-right:28px; } .recent .log { grid-template-columns:auto 1fr auto 1fr; } .system { grid-template-columns:1fr 3.6fr; } .facts { grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); }
   .floors .rooms { grid-template-columns:repeat(auto-fit,minmax(270px,1fr)); }
   .floors { display:flex; flex-wrap:wrap; column-gap:14px; } .floors > section { flex:var(--cards) 1 calc(var(--cards) * 284px); min-width:0; } }
+.config { border-top:1px solid var(--border); padding:4px 0; } .config > summary { font-weight:600; } .config[open] { padding-bottom:16px; } .config fieldset { margin-top:14px; } .config details { margin-top:6px; }
+::placeholder { color:var(--muted); opacity:.8; }
+.config { scroll-margin-top:84px; } dialog .fields { grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); align-items:end; }

@@ -1,3 +1,7 @@
+## 0.12.0
+- A click on a room shows only temperatures, all of them at once and only those that matter for each device
+- Names, entities, powers and hours of rooms and devices are on the Settings tab, a room at a time
+
 ## 0.11.2
 - The panel uses the whole width of a large screen: a wider and taller history with twice as many time marks, small
   floors side by side, the latest decisions in two columns

@@ -47,7 +47,8 @@ room, its setpoint is raised, by at most 2 degrees.
 
 ## Setup
 
-Open the panel, Settings. Add rooms, or load a settings file.
+Open the panel, Settings. Add rooms, or load a settings file. A click on a room on Home shows its temperatures only;
+names, entities, powers and hours are in Settings.
 The add-on option `import_settings` may hold the same JSON; it is used only while there are no rooms. Settings are in `/data/settings.json`
 and are part of Home Assistant backups. Decision changes are kept for 30 days in the log.
 
