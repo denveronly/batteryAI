@@ -126,7 +126,7 @@ def test_a_stopped_addon_does_not_leave_a_tested_floor_on():
     lab.set("switch.office", "unavailable")
     while not lab.tests or lab.tests[-1]["entity"] != "climate.floor":
         lab.minute()
-    out = lab.controller.release(lab.settings, lab.states)
+    out = lab.controller.release(lab.settings, lab.states, lab.now.timestamp())
     assert ("climate.floor", "15°") in [(t.entity, t.wish) for t in out]
 
 

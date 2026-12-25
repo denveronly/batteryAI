@@ -1,4 +1,5 @@
 """A small house that obeys the commands: the plan and the controller together."""
+import json
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -187,7 +188,7 @@ def test_nothing_is_set_above_the_ceiling():
 def test_stopping_the_addon_switches_its_electric_heat_off():
     h = House(kid=20, out=8)
     h.minute(3)
-    assert [t.entity for t in h.controller.release(h.settings, h.states)] == ["switch.kid"]
+    assert [t.entity for t in h.controller.release(h.settings, h.states, h.now.timestamp())] == ["switch.kid"]
 
 
 def test_heat_pump_does_not_count_on_a_boiler_that_is_not_controlled():
@@ -264,12 +265,29 @@ def test_outage_does_not_raise_a_room_that_is_not_main():
 def test_restart_is_not_a_manual_change():
     h = House(kid=20, out=8)
     h.minute(3)
-    for target in h.controller.release(h.settings, h.states):
+    for target in h.controller.release(h.settings, h.states, h.now.timestamp()):
         h.set(target.entity, "off")
     assert h.state("switch.kid") == "off"
     h.controller = Controller(h.controller.data)
     h.minute(2)
     assert h.state("switch.kid") == "on" and not h.controller.data["manual"]
+
+
+def test_a_late_report_of_our_own_release_is_not_a_person():
+    for seen_on in (True, False):  # the new start still sees "on", or its own order is answered by the old "off"
+        h = House(kid=20, out=8)
+        h.minute(3)
+        assert [t.entity for t in h.controller.release(h.settings, h.states, h.now.timestamp())] == ["switch.kid"]
+        h.controller = Controller(json.loads(json.dumps(h.controller.data)))
+        if not seen_on:
+            h.set("switch.kid", "off")
+        h.minute()
+        h.states["switch.kid"].update(state="off", last_changed=(h.now - timedelta(seconds=30)).isoformat())
+        h.minute(2)
+        assert h.state("switch.kid") == "on" and not h.controller.data["manual"], seen_on
+        h.states["switch.kid"].update(state="off", last_changed=h.now.isoformat())  # and this is a person
+        h.minute(2)
+        assert h.state("switch.kid") == "off" and "switch.kid" in h.controller.data["manual"]
 
 
 def test_a_person_may_answer_within_the_first_minute():
@@ -305,9 +323,9 @@ def test_kept_heater_runs_up_to_the_goal_without_the_grid():
 def test_release_leaves_what_a_person_has_switched():
     h = House(kid=20, out=8)
     h.minute(3)
-    assert "switch.kid" in [t.entity for t in h.controller.release(h.settings, h.states)]
+    assert "switch.kid" in [t.entity for t in h.controller.release(h.settings, h.states, h.now.timestamp())]
     h.controller.data["manual"]["switch.kid"] = h.now.timestamp() + 3600
-    assert "switch.kid" not in [t.entity for t in h.controller.release(h.settings, h.states)]
+    assert "switch.kid" not in [t.entity for t in h.controller.release(h.settings, h.states, h.now.timestamp())]
 
 
 def test_a_late_grid_does_not_stop_the_pump_at_once():

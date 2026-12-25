@@ -20,6 +20,7 @@ FLOOR_OFF = 15.0
 TRIES = 3
 RETRY_AFTER = 15 * 60
 SETTLE = 90        # s a device may take to report the new state
+RELEASED = 5 * 60  # after a stop: how long our own switching off may still be reported
 PUMP_PAUSE = 10 * 60  # the compressor is not switched on or off more often
 
 
@@ -249,7 +250,13 @@ class Controller:
                         order["ok"] = True
                         events.append({"what": target.name, "action": target.wish, "reason": target.reason, "result": "выполнено"})
                     continue
-                if order["ok"] or _changed_after(states, entity, order["ts"]):
+                changed = order["ok"] or _changed_after(states, entity, order["ts"])
+                if changed and turns_on and ts - kept.get("released", {}).pop(entity, 0) < RELEASED:
+                    # Not a person: our own switching off before the restart has only now come through.
+                    orders[entity] = {"wish": target.wish, "ts": ts, "tries": 1, "ok": False}
+                    send.append(target)
+                    continue
+                if changed:
                     hours = settings["control"]["manual_hours"]
                     manual[entity] = ts + hours * 3600
                     orders.pop(entity)
@@ -282,8 +289,9 @@ class Controller:
             send.append(target)
         return send, events
 
-    def release(self, settings: dict[str, Any], states: States) -> list[Target]:
-        """The add-on stops: electric heat it has started must not stay on without supervision."""
+    def release(self, settings: dict[str, Any], states: States, ts: float) -> list[Target]:
+        """The add-on stops: electric heat it has started must not stay on without supervision.
+        What is switched off here is remembered, so that a late report of it is not taken for a person."""
         out = []
         electric = {*settings["boiler"]["switches"], *([settings["water"]["ten"]] if settings["water"]["ten"] else []),
                     *(d["entity"] for r in settings["rooms"] for d in r["devices"] if d["kind"] in ("ac", "heater"))}
@@ -296,6 +304,7 @@ class Controller:
                 out.append(_switch(names[entity], entity, False, states, "HeatAI остановлен"))
             elif entity.startswith("climate.") and state == "heat":
                 out.append(Target(names[entity], entity, "выключить", False, [("climate", "turn_off", {"entity_id": entity})], "HeatAI остановлен"))
+        self.data["kept"]["released"] = {t.entity: ts for t in out}
         if self.data["kept"].get("testing"):
             target = _temperature(names.get(self.data["kept"]["testing"], "Пол"), self.data["kept"]["testing"], FLOOR_OFF, FLOOR_MAX, states, "HeatAI остановлен")
             out += [target] if target else []

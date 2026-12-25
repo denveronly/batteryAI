@@ -1,3 +1,7 @@
+## 0.11.1
+- A heater that HeatAI itself switched off for an update is no longer taken for one switched off by a person, when
+  the socket reports it late. Before, such a heater was left alone for two hours
+
 ## 0.11.0
 - A new look, Glass: translucent cards over a soft background, a floating bar (at the bottom on a phone), light and dark
 - Settings, Look: Glass or Classic. The browser remembers the choice; Classic is the panel as it was

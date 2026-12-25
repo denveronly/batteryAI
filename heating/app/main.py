@@ -178,7 +178,9 @@ class App:
 
     async def release(self, states: dict[str, dict[str, Any]], note: str) -> None:
         """Electric heat started here is not left on when nobody looks after it."""
-        for target in self.controller.release(self.store.settings, states):
+        targets = self.controller.release(self.store.settings, states, time.time())
+        self.save_control()  # before sending, as in act()
+        for target in targets:
             await self.send(target, note)
 
     @staticmethod
