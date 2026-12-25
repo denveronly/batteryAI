@@ -68,8 +68,9 @@ def entities(settings: dict[str, Any]) -> list[str]:
 
 def build(settings: dict[str, Any], rows: Rows, start: float, end: float) -> dict[str, Any]:
     def lane(kind: str, entity: str) -> dict[str, Any]:
-        return {"kind": kind, "entity": entity, "runs": runs(entity, rows.get(entity, []), start, end),
-                "known": bool(rows.get(entity))}
+        found = rows.get(entity, [])
+        return {"kind": kind, "entity": entity, "runs": runs(entity, found, start, end), "known": bool(found),
+                "gone": all(row.get("state") in ("unavailable", "unknown") for row in found)}
 
     rooms = []
     for room in settings["rooms"]:

@@ -100,3 +100,4 @@ nav { flex-wrap:wrap; } #tabs { display:contents; }
 .system.off { grid-template-columns:1fr; } .system.off p { margin:4px 0 12px; } .system.off .top { flex-wrap:wrap; align-items:center; }
 .powers-box { margin:0 0 12px; padding:8px 16px; } .powers-box summary { font-weight:600; } .powers-box .powers { margin-bottom:10px; }
 .system.off .facts { grid-template-columns:repeat(auto-fit,minmax(155px,1fr)); }
+.frame text.idle { opacity:.75; font-style:italic; }

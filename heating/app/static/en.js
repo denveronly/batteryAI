@@ -87,8 +87,6 @@ const EN = {
 "Как грелось и что включалось": "What was heating",
 "Истории пока нет: добавьте комнаты.": "No history yet: add rooms.",
 "Загружаю историю…": "Loading history…",
-"не включались: {}": "did not run: {}",
-"нет истории: {}": "no history: {}",
 "Источники": "Sources",
 "Температуры комнат и время работы источников тепла": "Room temperatures and when the heat sources ran",
 "{}: когда грелось": "{}: when it was heated",

@@ -180,18 +180,15 @@ function renderHistory() {
   const plot = 210, y = (v) => 10 + (high - v) / (high - low) * (plot - 10);
   const parts = [], text = (string, tx, ty, attributes = {}) => { const node = svg("text", { x: tx, y: ty, ...attributes }); node.textContent = tr(string); return node; };
 
-  // Lanes under the plot; sources that never ran are only named.
+  // Lanes under the plot; what never ran keeps its own empty lane that says so.
   let at = plot + 18;
-  const lanes = [], heading = (name, color, idle) => {
+  const lanes = [], heading = (name, color) => {
     const group = svg("g", { class: `pick${picked && picked !== name ? " dim" : ""}` });
     if (color) group.append(svg("line", { x1: 0, x2: 10, y1: at - 4, y2: at - 4, stroke: color, "stroke-width": 3 }));
     group.append(text(name, color ? 16 : 0, at, { class: "name" }));
-    const list = (items) => items.map((l) => LANES[l.kind].toLowerCase()).join(", "), off = idle.filter((l) => l.known), blank = idle.filter((l) => !l.known);
-    const line = [off.length && T`не включались: ${list(off)}`, blank.length && T`нет истории: ${list(blank)}`].filter(Boolean).join("; ");
-    if (line) group.append(text(line, narrow ? 16 : left, narrow ? at + 14 : at));
     if (color) { group.addEventListener("click", () => pick(name)); }
     lanes.push(group);
-    at += idle.length && narrow ? 30 : 16;
+    at += 16;
   };
   const draw = (lane, color, name) => {
     const group = svg("g", { class: name && picked && picked !== name ? "dim" : "" });
@@ -201,12 +198,12 @@ function renderHistory() {
       const title = svg("title"); title.textContent = `${LANES[lane.kind]}: ${clock(a, hours > 24)}–${clock(b)}, ${lasting(b - a)}`;
       bar.append(title); group.append(bar);
     }
+    if (!lane.runs.length) group.append(text(!lane.known ? T`истории ещё нет` : lane.gone ? T`нет связи` : T`не включалось`, left + 6, at + 1, { class: "idle" }));
     lanes.push(group); at += 17;
   };
   const block = (name, color, all) => {
-    const active = all.filter((l) => l.runs.length);
-    heading(name, color, all.filter((l) => !l.runs.length));
-    active.forEach((l) => draw(l, color, color && name));
+    heading(name, color);
+    [...all].sort((a, b) => Boolean(b.runs.length) - Boolean(a.runs.length)).forEach((l) => draw(l, color, color && name));
     at += 8;
   };
   if (past.sources.length) block(T`Источники`, null, past.sources);
@@ -264,7 +261,7 @@ function renderHistory() {
   });
   const chosen = past.rooms.find((r) => r.name === picked), times = chosen && el("div", { className: "times" }, el("b", { textContent: T`${chosen.name}: когда грелось` }),
     chosen.lanes.map((l) => el("div", {}, el("span", { textContent: `${LANES[l.kind]}: ` }), el("span", { className: "muted", textContent: l.runs.length
-      ? T`${lasting(l.runs.reduce((sum, [a, b]) => sum + b - a, 0))} всего. ${l.runs.slice(-12).map(([a, b]) => `${clock(a, hours > 24)}–${past.to - b < 60 ? T`сейчас` : clock(b)}`).join(", ")}${l.runs.length > 12 ? T` (последние 12 из ${l.runs.length})` : ""}` : l.known ? T`не включалось` : T`истории ещё нет` }))));
+      ? T`${lasting(l.runs.reduce((sum, [a, b]) => sum + b - a, 0))} всего. ${l.runs.slice(-12).map(([a, b]) => `${clock(a, hours > 24)}–${past.to - b < 60 ? T`сейчас` : clock(b)}`).join(", ")}${l.runs.length > 12 ? T` (последние 12 из ${l.runs.length})` : ""}` : !l.known ? T`истории ещё нет` : l.gone ? T`нет связи` : T`не включалось` }))));
   historyBox.replaceChildren(head, frame, el("div", { className: "muted small" }, past.outages.length ? T`Серый фон: не было света. ` : "", T`Полосы показывают реальную работу, а не план. Нажмите на комнату, чтобы выделить её.`),
     ...rows, presence(data.plan) || "", times || "", pastError ? el("p", { className: "muted", textContent: pastError }) : "");
 }
