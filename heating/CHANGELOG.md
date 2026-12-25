@@ -1,3 +1,6 @@
+## 0.13.1
+- The "People in" switches are on the cards of their rooms, in place of the small temperature lines
+
 ## 0.13.0
 - Icons of rooms and buildings before their names: beds, sofa, lamp, lion, steam. Chosen in Settings, Rooms
 

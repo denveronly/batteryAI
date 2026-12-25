@@ -62,19 +62,21 @@ function batteryNote(p) {
   return [w.charging && T`Заряжается, ${kw(w.power_kw)}${w.full_in_h ? T`, полная через ${hoursText(w.full_in_h)}` : ""}`,
     w.late && T`Не успевает до отключения`, w.hours != null && T`Без света протянем ${hoursText(w.hours)}`, w.next && T`Отключение ${at(w.next)}`].filter(Boolean).join(". ");
 }
-// Who is at home: the add-on's own switches.
-function presence(p) {
-  const items = [...p.rooms.filter((r) => r.presence).map((r) => [r.name, r.name, r.occupied]), p.banya && ["", T`Баня`, p.banya.occupied, (data.views.find((v) => v.panel === "banya" && v.icon) || {}).title]].filter(Boolean);
-  if (!items.length) return null;
-  return el("div", { className: "presence" }, el("span", { className: "muted", textContent: T`Есть люди:` }), items.map(([name, title, on, building]) =>
-    el("button", { type: "button", className: `toggle${on ? " on" : ""}`, role: "switch", ariaChecked: String(on), onclick: async (event) => {
-      event.currentTarget.disabled = true;
-      try {
-        const response = await fetch("api/presence", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, occupied: !on }) });
-        if (!response.ok) throw new Error();
-        await refresh();
-      } catch { await refresh(); showError(T`Переключатель не сработал, попробуйте ещё раз.`); }
-    } }, el("i"), named(building || name, title))));
+// "Somebody is here": the add-on's own switch, on the card of its room; "" is the banya.
+function presence(name, on, title = T`Есть люди`) {
+  return el("span", { className: "presence" }, el("button", { type: "button", className: `toggle${on ? " on" : ""}`, role: "switch", ariaChecked: String(on), onclick: async (event) => {
+    event.stopPropagation();  // the card under it opens the room
+    event.currentTarget.disabled = true;
+    try {
+      const response = await fetch("api/presence", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, occupied: !on }) });
+      if (!response.ok) throw new Error();
+      await refresh();
+    } catch { await refresh(); showError(T`Переключатель не сработал, попробуйте ещё раз.`); }
+  } }, el("i"), title));
+}
+// A card that opens on a click or Enter and may hold a switch of its own, which a button may not.
+function card(className, open, ...children) {
+  return el("div", { className: `room opens ${className}`, tabIndex: 0, role: "group", onclick: open, onkeydown: (event) => { if (event.key === "Enter" && event.target === event.currentTarget) open(); } }, ...children);
 }
 const STEPS = [T`Всё греем`, T`Насос экономит`, T`Только главные комнаты`, T`Насос остановлен`];
 const back = (w) => !w.returns ? T`Когда вернётся сеть, неизвестно` : w.why ? T`Свет задерживается, ждём до ${at(w.returns)}` : T`Ждём сеть в ${at(w.returns)}`;
@@ -143,14 +145,14 @@ function tile(r) {
   const scale = el("div", { className: "scale" });
   if (r.temperature != null) { const fill = el("i", { className: r.demand ? "" : "warm" }); fill.style.width = at(r.temperature); scale.append(fill); }
   for (const value of [r.minimum, r.goal]) { const mark = el("u"); mark.style.left = at(value); scale.append(mark); }
-  return el("button", { type: "button", className: `room${heats(r) ? " heating" : ""}${r.critical ? " critical" : ""}`, onclick: () => showRoom(r.name) },
+  return card(`${heats(r) ? "heating" : ""}${r.critical ? " critical" : ""}`, () => showRoom(r.name),
     el("span", { className: "top" }, el("h3", {}, named(r.name)), el("span", { className: "muted small", textContent: T`очередь ${r.priority}` })),
     el("span", { className: "top" }, el("span", { className: "big", textContent: deg(r.temperature) }), el("span", { className: "muted", textContent: T`цель ${deg(r.goal)}` })),
     el("span", {}, scale, el("span", { className: "muted small", textContent: `${status(r)}${r.note ? ` (${tr(r.note)})` : ""}` })),
     el("span", { className: "devices" }, [  // what heats now comes first
       r.thermostat && [thermostatHeats(r), "thermostat", r.thermostat.want == null ? T`не трогаем` : deg(r.thermostat.want), r.thermostat.reason],
       ...r.devices.map((d) => [d.want, d.kind, SHORT[d.kind], d.reason])].filter(Boolean).sort((a, b) => Boolean(b[0]) - Boolean(a[0])).map(chip)),
-    spark(pointsOf(r.name)));
+    r.presence && presence(r.name, r.occupied));
 }
 // --- History: temperatures of all rooms and, on the same time axis, when each source ran.
 // The layout follows temp-range-card by Martin Weber (github.com/mawmawmawm/temp-range-card).
@@ -162,7 +164,8 @@ const heating = makeHistory({
   path: "api/history", title: T`Как грелось и что включалось`, show: deg, unit: "°", empty: T`Истории пока нет: добавьте комнаты.`,
   now: (name) => { const room = data.plan.rooms.find((r) => r.name === name); return room && room.temperature; },
   // By name, so that changing the priority does not repaint the rooms.
-  order: (rooms) => rooms.map((r) => r.name).sort(), extra: () => presence(data.plan), redraw: () => renderHome(),
+  order: (rooms) => rooms.map((r) => r.name).sort(), // The banya has its switch here only while no building card shows it.
+  extra: () => data.plan.banya && !data.views.some((v) => v.place === "building" && v.panel === "banya") ? presence("", data.plan.banya.occupied, T`Есть люди в бане`) : null, redraw: () => renderHome(),
 });
 const air = makeHistory({
   path: "api/fans", title: T`Когда что работало`, show: whole, unit: "", empty: T`Истории пока нет.`, now: () => null,
@@ -586,17 +589,16 @@ function viewBody(v) {
 function building(v, p) {
   const items = v.groups.flatMap((g) => g.items), gone = items.filter((i) => i.state == null || ["unavailable", "unknown"].includes(i.state));
   const live = items.filter((i) => !gone.includes(i)), warmth = live.find((i) => /^°[CF]$/.test(i.unit)), bath = v.panel === "banya" && p.banya;
-  const past = warmth && viewPast && viewPast.items[warmth.entity];
   const chips = live.filter((i) => i !== warmth).map((i) => {
     const kind = i.entity.startsWith("switch.") ? "pump" : ["motion", "occupancy", "presence"].includes(i.class) ? "person" : "power";
     return [i.state === "on", kind, ["on", "off"].includes(i.state) ? tr(i.name) : viewValue(i), i.name];
   }).sort((a, b) => b[0] - a[0]);
-  return el("button", { type: "button", className: `room${bath && bath.running ? " heating" : ""}`, onclick: () => showBuilding(v.title) },
+  return card(bath && bath.running ? "heating" : "", () => showBuilding(v.title),
     el("span", { className: "top" }, el("h3", {}, named(v.title)), warmth && el("span", { className: "muted small", textContent: warmth.name })),
     el("span", { className: "top" }, el("span", { className: "big", textContent: deg(warmth ? Number(warmth.state) : null) }), bath && el("span", { className: "muted", textContent: bath.active ? T`Импульсами` : T`Выключен` })),
     bath && el("span", { className: "muted small", textContent: capital(bath.reason) }),
     el("span", { className: "devices" }, chips.map(chip), gone.length ? el("span", { className: "device", title: gone.map((i) => tr(i.name)).join(", ") }, T`нет связи: ${gone.length}`) : null),
-    past && past.points && spark(past.points.filter((q) => q[1] != null)));
+    bath && presence("", bath.occupied));
 }
 function buildings(p) {
   const all = data.views.filter((v) => v.place === "building");

@@ -25,7 +25,7 @@ h1 { font-size:26px; font-weight:700; letter-spacing:-.02em; } h2 { font-size:21
   box-shadow:inset 0 1px 0 var(--edge),inset 0 -1px 0 var(--edge-low),0 12px 34px -10px var(--shade); }
 @media (prefers-color-scheme: dark) { .panel, .room, fieldset, .fan-card { background:linear-gradient(150deg,rgba(255,255,255,.1),transparent 45%) border-box,var(--card); } }
 .panel { padding:20px 22px; } .room { padding:18px 20px; transition:transform .2s,box-shadow .2s; } .rooms { gap:14px; }
-button.room:hover { border-color:var(--border); transform:translateY(-2px); } button.room:active { transform:scale(.985); }
+.opens:hover { border-color:var(--border); transform:translateY(-2px); } .opens:active { transform:scale(.985); }
 .room.heating { background:radial-gradient(120% 90% at 100% 0,rgba(255,150,70,.42),transparent 62%),linear-gradient(150deg,var(--lit),transparent 42%),var(--card); }
 @media (prefers-color-scheme: dark) { .room.heating { background:radial-gradient(120% 90% at 100% 0,rgba(255,130,50,.4),transparent 65%),linear-gradient(150deg,rgba(255,255,255,.1),transparent 45%),var(--card); } }
 .room.critical { border-color:var(--error); } .fan-card.running { border-color:var(--border); background:radial-gradient(120% 90% at 100% 0,color-mix(in srgb,var(--accent) 38%,transparent),transparent 62%),var(--card); }
@@ -41,7 +41,7 @@ nav button.on { color:var(--text); background:var(--lit); box-shadow:inset 0 1px
 .switch .on { background:var(--lit); color:var(--text); box-shadow:inset 0 1px 0 var(--edge),0 2px 8px -2px var(--shade); }
 
 button { border-radius:99px; background:var(--card); box-shadow:inset 0 1px 0 var(--edge-low); transition:background .15s,transform .15s; }
-button:not(.room,.span):active { transform:scale(.97); } button.primary { background:var(--accent); border-color:transparent; color:#fff; box-shadow:inset 0 1px 0 rgba(255,255,255,.4); }
+button:not(.span):active { transform:scale(.97); } button.primary { background:var(--accent); border-color:transparent; color:#fff; box-shadow:inset 0 1px 0 rgba(255,255,255,.4); }
 @media (prefers-color-scheme: dark) { button.primary { color:#071427; } }
 .fan-card .buttons button.on { background:var(--lit); border-color:transparent; color:var(--text); }
 .toggle i { width:44px; height:26px; border-radius:13px; background:var(--idle); } .toggle i::after { width:22px; height:22px; top:2px; left:2px; background:#fff; box-shadow:0 2px 5px rgba(0,0,0,.25); }
@@ -78,4 +78,4 @@ fieldset { padding:16px 20px 20px; margin-bottom:16px; } legend { float:left; wi
 @media (min-width:701px) { nav, #control, #language { -webkit-backdrop-filter:blur(24px) saturate(180%); backdrop-filter:blur(24px) saturate(180%); } }
 @media (prefers-reduced-transparency: reduce) { :root { --card:#fff; --sheet:#fff; --bar:#fff; } }
 @media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) { :root { --card:#1c2333; --sheet:#1c2333; --bar:#1c2333; } }
-@media (prefers-reduced-motion: reduce) { .room, button { transition:none; } button.room:hover, button.room:active, button:not(.room,.span):active { transform:none; } }
+@media (prefers-reduced-motion: reduce) { .room, button { transition:none; } .opens:hover, .opens:active, button:not(.span):active { transform:none; } }
