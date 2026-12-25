@@ -35,7 +35,7 @@ const KINDS = { water_floor: T`Водяной пол`, ac: T`Кондицион�
 const SHORT = { water_floor: T`Водяной пол`, ac: T`Кондиционер`, floor: T`Эл. пол`, heater: T`Обогреватель` };
 const deg = (v) => v == null ? "—" : `${Number(v).toFixed(1).replace(/\.0$/, "").replace("-", "−")}°`;
 const kw = (v) => v == null ? T`нет данных` : T`${Number(v).toFixed(1)} кВт`;
-let past = null, hours = 24, picked = null, pastError = "", data = null, form = null, entities = new Map(), openRoom = null;
+let data = null, form = null, entities = new Map(), openRoom = null;
 
 // --- Home
 function fact(name, title, value, note, hot) {
@@ -143,11 +143,22 @@ function tile(r) {
 }
 // --- History: temperatures of all rooms and, on the same time axis, when each source ran.
 // The layout follows temp-range-card by Martin Weber (github.com/mawmawmawm/temp-range-card).
-const LANES = { thermostat: T`Отопление`, pump: T`Тепловой насос`, boiler: T`Реле котла`, ...SHORT };
-const historyBox = el("div", { className: "panel history" });
-const pointsOf = (name) => ((past && past.rooms.find((r) => r.name === name) || {}).points || []).filter((p) => p[1] != null);
-function colorOf(name) {  // by name, so that changing the priority does not repaint the rooms
-  const index = past.rooms.map((r) => r.name).sort().indexOf(name);
+const LANES = { speed1: T`Скорость 1`, speed2: T`Скорость 2`, speed3: T`Скорость 3`, run: T`Работа`, turbo: "Turbo", thermostat: T`Отопление`, pump: T`Тепловой насос`, boiler: T`Реле котла`, ...SHORT };
+const whole = (v) => v == null ? "—" : String(Math.round(v));
+const makeHistory = (own) => ({ box: el("div", { className: "panel history" }), past: null, hours: 24, picked: null, error: "", ...own });
+const heating = makeHistory({
+  path: "api/history", title: T`Как грелось и что включалось`, show: deg, unit: "°", empty: T`Истории пока нет: добавьте комнаты.`,
+  now: (name) => { const room = data.plan.rooms.find((r) => r.name === name); return room && room.temperature; },
+  // By name, so that changing the priority does not repaint the rooms.
+  order: (rooms) => rooms.map((r) => r.name).sort(), extra: () => presence(data.plan), redraw: () => renderHome(),
+});
+const air = makeHistory({
+  path: "api/fans", title: T`Когда что работало`, show: whole, unit: "", empty: T`Истории пока нет.`, now: () => null,
+  order: (rooms) => rooms.map((r) => r.name), extra: () => null, redraw: () => renderViews(),
+});
+const pointsOf = (name) => ((heating.past && heating.past.rooms.find((r) => r.name === name) || {}).points || []).filter((p) => p[1] != null);
+function colorOf(h, name) {
+  const index = h.order(h.past.rooms).indexOf(name);
   return index < 8 ? `var(--s${index + 1})` : "var(--muted)";
 }
 const clock = (t, day) => new Date(t * 1000).toLocaleString(LOCALE, day ? { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
@@ -155,29 +166,31 @@ function lasting(seconds) {
   const minutes = Math.max(1, Math.round(seconds / 60)), h = Math.floor(minutes / 60);
   return h ? T`${h} ч${minutes % 60 ? T` ${minutes % 60} мин` : ""}` : T`${minutes} мин`;
 }
-async function loadHistory() {
+async function loadHistory(h = heating) {
   try {
-    const wanted = hours, response = await fetch(`api/history?hours=${wanted}`), body = await response.json();
-    if (wanted !== hours) return;
-    if (response.ok) { past = body; pastError = ""; } else pastError = body.error;
-  } catch { pastError = T`История не загрузилась.`; }
-  renderHome();
+    const wanted = h.hours, response = await fetch(`${h.path}?hours=${wanted}`), body = await response.json();
+    if (wanted !== h.hours) return;
+    if (response.ok) { h.past = body; h.error = ""; } else h.error = body.error;
+  } catch { h.error = T`История не загрузилась.`; }
+  h.redraw();
 }
-function pick(name) { picked = picked === name ? null : name; renderHistory(); }
-function renderHistory() {
+function renderHistory(h = heating) {
+  const { past, hours, picked, box, show } = h;
+  const pick = (name) => { h.picked = h.picked === name ? null : name; renderHistory(h); };
   const range = el("div", { className: "switch", role: "group", ariaLabel: T`За какое время` }, [[12, T`12 ч`], [24, T`Сутки`], [72, T`3 дня`]].map(([value, text]) =>
     el("button", { type: "button", className: hours === value ? "on" : "", ariaPressed: String(hours === value), textContent: text,
-      onclick: () => { hours = value; renderHistory(); loadHistory(); } })));
-  const head = el("div", { className: "top" }, el("h3", { textContent: T`Как грелось и что включалось` }), range);
+      onclick: () => { h.hours = value; renderHistory(h); loadHistory(h); } })));
+  const head = el("div", { className: "top" }, el("h3", { textContent: h.title }), range);
   if (!past || !past.rooms.length) {
-    historyBox.replaceChildren(head, el("p", { className: "muted", textContent: pastError || (past ? T`Истории пока нет: добавьте комнаты.` : T`Загружаю историю…`) }), presence(data.plan) || "");
+    box.replaceChildren(head, el("p", { className: "muted", textContent: h.error || (past ? h.empty : T`Загружаю историю…`) }), h.extra() || "");
     return;
   }
-  const width = Math.max(300, historyBox.clientWidth - 34), narrow = width < 640, left = narrow ? 92 : 150, right = 6;
+  const width = Math.max(300, box.clientWidth - 34), narrow = width < 640, left = narrow ? 92 : 150, right = 6;
   const x = (t) => left + (t - past.from) / (past.to - past.from) * (width - left - right);
   const values = past.rooms.flatMap((r) => r.points.map((p) => p[1])).filter((v) => v != null);
-  const low = values.length ? Math.floor(Math.min(...values)) : 18, high = Math.max(low + 2, values.length ? Math.ceil(Math.max(...values)) : 24);
-  const plot = 210, y = (v) => 10 + (high - v) / (high - low) * (plot - 10);
+  const spread = values.length ? Math.max(...values) - Math.min(...values) : 0, step = [1, 2, 5, 10, 20, 50, 100, 200, 500].find((v) => spread / v <= 8) || 1000;
+  const low = values.length ? Math.floor(Math.min(...values) / step) * step : 18, high = Math.max(low + 2 * step, values.length ? Math.ceil(Math.max(...values) / step) * step : 24);
+  const plot = values.length ? 210 : 10, y = (v) => 10 + (high - v) / (high - low) * (plot - 10);
   const parts = [], text = (string, tx, ty, attributes = {}) => { const node = svg("text", { x: tx, y: ty, ...attributes }); node.textContent = tr(string); return node; };
 
   // Lanes under the plot; what never ran keeps its own empty lane.
@@ -207,12 +220,11 @@ function renderHistory() {
     at += 8;
   };
   if (past.sources.length) block(T`Источники`, null, past.sources);
-  past.rooms.forEach((r) => block(r.name, colorOf(r.name), r.lanes));
+  past.rooms.filter((r) => r.lanes.length).forEach((r) => block(r.name, colorOf(h, r.name), r.lanes));
   const height = at + 16;
 
   for (const [a, b] of past.outages) parts.push(svg("rect", { class: "outage", x: x(a), y: 10, width: Math.max(1, x(b) - x(a)), height: height - 28 }));
-  const step = high - low > 8 ? 2 : 1;
-  for (let v = low; v <= high; v += step) parts.push(svg("line", { class: "grid", x1: left, x2: width - right, y1: y(v), y2: y(v) }), text(`${v}°`, left - 8, y(v) + 4, { "text-anchor": "end" }));
+  if (values.length) for (let v = low; v <= high; v += step) parts.push(svg("line", { class: "grid", x1: left, x2: width - right, y1: y(v), y2: y(v) }), text(`${v}${h.unit}`, left - 8, y(v) + 4, { "text-anchor": "end" }));
   const every = (hours > 24 ? 12 : hours > 12 ? 4 : 2) * (narrow && hours <= 24 ? 2 : 1), tick = new Date(past.from * 1000);
   tick.setMinutes(0, 0, 0);
   for (tick.setHours(Math.ceil((tick.getHours() + 1) / every) * every); tick / 1000 < past.to; tick.setHours(tick.getHours() + every)) {
@@ -224,10 +236,10 @@ function renderHistory() {
   for (const r of [...past.rooms].sort((a, b) => (a.name === picked) - (b.name === picked))) {
     let d = "", pen = false;
     for (const [t, v] of r.points) { if (v == null) pen = false; else { d += `${pen ? "L" : "M"}${x(t).toFixed(1)} ${y(v).toFixed(1)}`; pen = true; } }
-    if (d) parts.push(svg("path", { d, class: `curve${picked && picked !== r.name ? " dim" : ""}`, stroke: colorOf(r.name) }));
+    if (d) parts.push(svg("path", { d, class: `curve${picked && picked !== r.name ? " dim" : ""}`, stroke: colorOf(h, r.name) }));
   }
   const cross = svg("line", { class: "cross", y1: 10, y2: height - 18, visibility: "hidden" });
-  const picture = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": T`Температуры комнат и время работы источников тепла` }, ...parts, ...lanes, cross);
+  const picture = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": h.title }, ...parts, ...lanes, cross);
   const tip = el("div", { className: "tip", hidden: true }), frame = el("div", { className: "frame" }, picture, tip);
   picture.addEventListener("pointermove", (event) => {
     const px = event.clientX - picture.getBoundingClientRect().left;
@@ -240,8 +252,8 @@ function renderHistory() {
       sources && el("div", { className: "small", textContent: capital(sources) }),
       ...past.rooms.filter((r) => !picked || r.name === picked).map((r) => {
         const index = Math.min(r.points.length - 1, Math.floor((t - past.from) / (past.to - past.from) * r.points.length));
-        const key = el("i"); key.style.background = colorOf(r.name);
-        return el("div", {}, key, el("b", { textContent: deg(r.points[index] && r.points[index][1]) }), ` ${r.name}`, running(r.lanes) && el("span", { className: "muted small", textContent: `: ${running(r.lanes)}` }));
+        const key = el("i"); key.style.background = colorOf(h, r.name);
+        return el("div", {}, key, r.points.length ? el("b", { textContent: show(r.points[index] && r.points[index][1]) }) : "", ` ${r.name}`, running(r.lanes) && el("span", { className: "muted small", textContent: `: ${running(r.lanes)}` }));
       }));
     tip.hidden = false;
     tip.style.left = `${Math.max(0, px > width / 2 ? px - tip.offsetWidth - 12 : px + 12)}px`;
@@ -250,20 +262,20 @@ function renderHistory() {
 
   // One scale for all rooms: the range over this time and the reading now.
   const share = (v) => `${(v - low) / (high - low) * 100}%`;
-  const rows = past.rooms.map((r) => {
-    const list = r.points.map((p) => p[1]).filter((v) => v != null), live = data.plan.rooms.find((l) => l.name === r.name), now = live && live.temperature;
+  const rows = past.rooms.filter((r) => r.points.length || h === heating).map((r) => {
+    const list = r.points.map((p) => p[1]).filter((v) => v != null), now = h.now(r.name);
     const min = Math.min(...list), max = Math.max(...list), track = el("span", { className: "track" }), key = el("i", { className: "key" });
-    key.style.background = colorOf(r.name);
-    if (list.length) { const bar = el("i"); bar.style.left = share(min); bar.style.width = `max(4px, ${(max - min) / (high - low) * 100}%)`; bar.style.background = colorOf(r.name); track.append(bar); }
+    key.style.background = colorOf(h, r.name);
+    if (list.length) { const bar = el("i"); bar.style.left = share(min); bar.style.width = `max(4px, ${(max - min) / (high - low) * 100}%)`; bar.style.background = colorOf(h, r.name); track.append(bar); }
     if (now != null) { const dot = el("u"); dot.style.left = `clamp(0%, ${share(now)}, 100%)`; track.append(dot); }
     return el("button", { type: "button", className: `span${picked === r.name ? " on" : ""}`, ariaPressed: String(picked === r.name), onclick: () => pick(r.name) },
-      key, el("span", { textContent: r.name }), el("span", { className: "muted", textContent: list.length ? deg(min) : "—" }), track, el("span", { className: "muted", textContent: list.length ? deg(max) : "—" }), el("b", { textContent: deg(now) }));
+      key, el("span", { textContent: r.name }), el("span", { className: "muted", textContent: list.length ? show(min) : "—" }), track, el("span", { className: "muted", textContent: list.length ? show(max) : "—" }), el("b", { textContent: now == null && h !== heating ? "" : show(now) }));
   });
-  const chosen = past.rooms.find((r) => r.name === picked), times = chosen && el("div", { className: "times" }, el("b", { textContent: T`${chosen.name}: когда грелось` }),
+  const chosen = past.rooms.find((r) => r.name === picked), times = chosen && el("div", { className: "times" }, el("b", { textContent: h === heating ? T`${chosen.name}: когда грелось` : T`${chosen.name}: когда работало` }),
     chosen.lanes.map((l) => el("div", {}, el("span", { textContent: `${LANES[l.kind]}: ` }), el("span", { className: "muted", textContent: l.runs.length
       ? T`${lasting(l.runs.reduce((sum, [a, b]) => sum + b - a, 0))} всего. ${l.runs.slice(-12).map(([a, b]) => `${clock(a, hours > 24)}–${past.to - b < 60 ? T`сейчас` : clock(b)}`).join(", ")}${l.runs.length > 12 ? T` (последние 12 из ${l.runs.length})` : ""}` : !l.known ? T`истории ещё нет` : l.gone ? T`нет связи` : T`не включалось` }))));
-  historyBox.replaceChildren(head, frame, el("div", { className: "muted small" }, past.outages.length ? T`Серый фон: не было света. ` : "", T`Полосы показывают реальную работу, а не план. Нажмите на комнату, чтобы выделить её.`),
-    ...rows, presence(data.plan) || "", times || "", pastError ? el("p", { className: "muted", textContent: pastError }) : "");
+  box.replaceChildren(head, frame, el("div", { className: "muted small" }, past.outages.length ? T`Серый фон: не было света. ` : "", h === heating ? T`Полосы показывают реальную работу, а не план. Нажмите на комнату, чтобы выделить её.` : T`Нажмите на название, чтобы выделить его.`),
+    ...rows, h.extra() || "", times || "", h.error ? el("p", { className: "muted", textContent: h.error }) : "");
 }
 function renderHome() {
   const p = data.plan;
@@ -272,7 +284,7 @@ function renderHome() {
   for (const r of p.rooms) floors.set(r.floor, [...(floors.get(r.floor) || []), r]);
   const order = [...floors.keys()].sort((a, b) => b.localeCompare(a, "ru", { numeric: true }));  // upper floors on top
   $("home").replaceChildren(
-    ...p.warnings.map((w) => el("div", { className: "warning", textContent: w })), historyBox, learned() || "", system(p), recent() || "",
+    ...p.warnings.map((w) => el("div", { className: "warning", textContent: w })), heating.box, learned() || "", system(p), recent() || "",
     ...order.flatMap((floor) => [el("h2", { textContent: floor || T`Комнаты` }), el("div", { className: "rooms" }, floors.get(floor).map(tile))]), ...buildings(p), ...homeViews(),
     p.rooms.length ? el("p", { className: "muted small", textContent: T`Оранжевым отмечено то, что должно греть по плану. Нажмите на комнату, чтобы увидеть причины и поменять настройки.` })
       : el("div", { className: "panel" }, el("p", { textContent: T`Комнат пока нет.` }), el("button", { type: "button", className: "primary", textContent: T`Добавить комнату`, onclick: () => showRoom(null) })));
@@ -541,11 +553,45 @@ function waterPanel() {
   return [el("div", { className: "facts" }, fact("water_floor", T`Бак`, deg(w.temperature), w.want ? T`Греем до ${deg(w.goal)}` : ""),
     fact("boiler", T`ТЭН`, w.want ? T`Греть` : T`Не греть`, `${w.running == null ? T`Нет связи` : w.running ? T`Сейчас работает` : T`Сейчас выключен`}. ${capital(w.reason)}`, w.want)), waterForm];
 }
+// Ventilation run by hand. The heat exchanger has no speed sensor: its speed is read from the power of its socket.
+let pressing = "";  // one unit at a time; it takes some seconds to answer
+async function press(name, action) {
+  pressing = name; renderViews();
+  try {
+    const response = await fetch("api/fans", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, action }) });
+    const body = await response.json();
+    pressing = "";
+    await refresh();
+    if (!response.ok) showError(body.error); else if (!body.ok) showError(`${tr(name)}: ${tr(body.result)}`);
+    loadHistory(air);
+  } catch { pressing = ""; renderViews(); showError(T`Кнопка не сработала, попробуйте ещё раз.`); }
+}
+function fanIcon(on) {
+  const blade = "M12 10c-3-1-4-7 0-7s3 5 0 7z";
+  return svg("svg", { viewBox: "0 0 24 24", class: `icon fan${on ? " on" : ""}`, "aria-hidden": "true" }, svg("g", {}, ...[0, 90, 180, 270].map((turn) => svg("path", { d: blade, transform: `rotate(${turn} 12 12)` })), svg("circle", { cx: 12, cy: 12, r: 1.6 })),
+    ...(on === false ? [svg("path", { d: "M4 4l16 16" })] : []));
+}
+function fanTile(f) {
+  const busy = pressing === f.name, button = (action, text, on = false) => el("button", { type: "button", className: on ? "on" : "", ariaPressed: String(on), disabled: Boolean(pressing), onclick: () => press(f.name, action) }, text);
+  const state = f.on == null ? T`Нет связи` : !f.on ? T`Стоит` : f.kind !== "exchanger" ? (f.turbo ? "Turbo" : f.mode || T`Работает`) : f.stage > 3 ? T`Большая нагрузка` : T`Скорость ${f.stage}`;
+  const past = air.past && air.past.rooms.find((r) => r.name === f.name), ran = past && past.lanes.filter((l) => l.kind !== "turbo").flatMap((l) => l.runs).reduce((sum, [a, b]) => sum + b - a, 0);
+  const span = { 12: T`12 ч`, 24: T`24 ч`, 72: T`3 дня` }[air.past ? Math.round((air.past.to - air.past.from) / 3600) : 24];
+  const buttons = f.on == null ? [] : f.kind === "recuperator" && f.on
+    ? [button("Standard", "Standard", !f.turbo && f.mode === "Standard"), button("Pause", "Pause", !f.turbo && f.mode === "Pause"), button("Turbo", f.turbo_min ? T`Turbo ${f.turbo_min} мин` : "Turbo", f.turbo), button("off", T`Остановить`)]
+    : [button(f.on ? "off" : "on", f.on ? T`Остановить` : T`Включить`), f.kind === "exchanger" && f.on && button("speed", T`Скорость`)];
+  return el("div", { className: `room fan-card${f.on ? " running" : ""}${f.on == null ? " lost" : ""}` },
+    el("span", { className: "top" }, el("h3", { textContent: f.name }), fanIcon(f.on)),
+    el("span", { className: "top" }, el("span", { className: "big", textContent: busy ? T`Жду ответа…` : state }), f.watts != null && el("span", { className: "muted", textContent: T`${Math.round(f.watts)} Вт` })),
+    past && !past.lanes.every((l) => l.gone || !l.known) && el("span", { className: "muted small", textContent: ran ? T`За ${span}: ${lasting(ran)}` : T`За ${span} не работал` }),
+    f.result && el("span", { className: "muted small", textContent: T`Последнее Turbo: ${f.result}` }), el("span", { className: "buttons" }, buttons));
+}
+const fansPanel = () => [air.box, el("div", { className: "rooms" }, data.fans.map(fanTile))];
 function renderViews() {
   const tabs = data.views.filter((v) => v.place === "tab");
   $("tabs").replaceChildren(...tabs.map((v) => el("button", { type: "button", className: openView === v.title ? "on" : "", textContent: v.title, onclick: () => showTab("view", v.title) })));
   const view = tabs.find((v) => v.title === openView);
-  $("view").replaceChildren(...(view ? [el("h2", { textContent: view.title }), el("div", { className: "panel view" }, view.panel === "water" ? waterPanel() : [], viewBody(view))] : []));
+  $("view").replaceChildren(...(view ? [el("h2", { textContent: view.title }), ...(view.panel === "fans" ? fansPanel() : []), el("div", { className: "panel view" }, view.panel === "water" ? waterPanel() : [], viewBody(view))] : []));
+  if (view && view.panel === "fans") renderHistory(air);
 }
 const homeViews = () => data.views.filter((v) => v.place === "home").flatMap((v) => [el("h2", { textContent: v.title }), el("div", { className: "panel view" }, viewBody(v))]);
 async function loadViews() {
@@ -615,8 +661,8 @@ document.querySelectorAll("#language button").forEach((button) => {
   button.className = on ? "on" : ""; button.ariaPressed = String(on);
   button.addEventListener("click", () => { try { localStorage.setItem("language", button.value); } catch { /* the choice lasts only where storage works */ } location.reload(); });
 });
-refresh().then(() => { loadHistory(); loadViews(); });
-setInterval(() => { if (!openRoom && !historyBox.matches(":hover")) refresh(); }, 30000);
-setInterval(() => { if (!openRoom) { loadHistory(); loadViews(); } }, 300000);
+refresh().then(() => { loadHistory(); loadViews(); if (data && data.fans.length) loadHistory(air); });
+setInterval(() => { if (!openRoom && ![heating, air].some((h) => h.box.matches(":hover"))) refresh(); }, 30000);
+setInterval(() => { if (!openRoom) { loadHistory(); loadViews(); if (data && data.fans.length) loadHistory(air); } }, 300000);
 let resizing;
-addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (data && data.plan) renderHistory(); }, 150); });
+addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (data && data.plan) { renderHistory(); if (openView) renderViews(); } }, 150); });

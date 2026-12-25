@@ -11,6 +11,12 @@ it switches off the electric heat it has started.
 The panel is in English; EN | RU at the top switches the language in this browser. Room names and notes are shown in
 English when the settings have them under `english`, for example `{"Кухня": "Kitchen"}`.
 
+## Ventilation
+
+`fans` in the settings lists the units shown on the screen with `"panel": "fans"`. Nothing runs by time or by CO2: only
+the buttons switch. A heat exchanger is driven by two relays that emulate its own buttons, and the same button starts and
+stops it, so its power is read right before every press and the press is refused when it would do the opposite.
+
 ## Rules, most important first
 
 1. **Outage.** Electric floors, air conditioners and the boiler are off. Heating is cut in steps: normal, heat pump in

@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 import aiohttp
 from aiohttp import web
 
+import fans
 import history
 from config import Invalid, Store
 from control import Controller, Target
@@ -130,7 +131,9 @@ class App:
         self.error: str | None = None
         self.lock = asyncio.Lock()
         self.history_lock = asyncio.Lock()
-        self.histories: dict[int, tuple[float, dict[str, Any]]] = {}
+        self.histories: dict[int | tuple[str, int], tuple[float, dict[str, Any]]] = {}
+        self.stages: dict[str, int | None] = {}  # the last known speed of the heat exchanger
+        self.fan_lock = asyncio.Lock()
 
     def climates(self) -> list[str]:
         return [e for e in history.entities(self.store.settings) if e.startswith("climate.")]
@@ -224,6 +227,7 @@ class App:
             "plan": self.result, "banya": self.store.settings["banya"]["occupied"], "log": self.log.recent(), "actions": self.log.actions(),
             "control": self.store.settings["control"]["enabled"],
             "views": self.views(), "english": self.store.settings["english"],
+            "fans": fans.report(self.store.settings, self.states, self.stages),
             "learned": self.learner.report(self.store.settings),
             "manual": {e: t for e, t in self.controller.data["manual"].items() if t > time.time()},
         })
@@ -282,6 +286,61 @@ class App:
                 result = await asyncio.to_thread(history.build, settings, rows, start.timestamp(), end.timestamp())
                 self.histories[hours] = (time.time(), result)
         return web.json_response(result)
+
+    async def get_fan_history(self, request: web.Request) -> web.Response:
+        hours = int(request.query.get("hours", "24")) if request.query.get("hours", "24").isdigit() else 24
+        if hours not in history.HOURS:
+            hours = 24
+        async with self.history_lock:
+            made, result = self.histories.get(("fans", hours), (0.0, {}))
+            if time.time() - made > HISTORY_AGE:
+                settings, end = self.store.settings, datetime.now(timezone.utc)
+                start, ids = end - timedelta(hours=hours), fans.entities(settings)
+                try:
+                    rows = await self.ha.history(ids, start, end) if ids else {}
+                except HAError as err:
+                    return web.json_response({"error": str(err)}, status=502)
+                result = await asyncio.to_thread(fans.build, settings, rows, start.timestamp(), end.timestamp())
+                self.histories[("fans", hours)] = (time.time(), result)
+        return web.json_response(result)
+
+    async def press_fan(self, request: web.Request) -> web.Response:
+        """{"name", "action"}: a person pressed a button. Works whether or not HeatAI controls the heating."""
+        try:
+            body = await request.json()
+            action = str(body["action"])
+            fan = next(f for f in self.store.settings["fans"] if f["name"] == body["name"])
+        except (ValueError, KeyError, TypeError, StopIteration):
+            return web.json_response({"error": "Неверный запрос"}, status=400)
+        words = {"on": "включить", "off": "выключить", "speed": "следующая скорость"}
+        async with self.fan_lock:  # two presses in a row would start and stop the same unit
+            try:
+                self.states = await self.ha.states()  # not a minute old: the same button starts and stops
+                domain, service, data = fans.command(fan, action, self.states)
+                await self.ha.call_service(domain, service, data)
+                result = "отправлено"
+                for _ in range(6):  # until it shows
+                    await asyncio.sleep(2)
+                    self.states = await self.ha.states()
+                    now = next(f for f in fans.report(self.store.settings, self.states, self.stages) if f["name"] == fan["name"])
+                    if action in ("on", "off") and now["on"] is (action == "on") or action == now.get("mode") or action == "Turbo" and now.get("turbo"):
+                        result = "выполнено"
+                    elif action == "speed":  # there is nothing to compare with but the power
+                        await asyncio.sleep(2)
+                        self.states = await self.ha.states()
+                    else:
+                        continue
+                    break
+                else:
+                    if fan["kind"] == "exchanger":
+                        result = "не отвечает"
+            except ValueError as err:
+                return web.json_response({"error": f"{fan['name']}: {err}"}, status=409)
+            except HAError as err:
+                result = str(err)
+            self.log.action(int(time.time()), fan["name"], words.get(action, action), "кнопка в панели", result)
+        self.histories = {k: v for k, v in self.histories.items() if not isinstance(k, tuple)}
+        return web.json_response({"result": result, "ok": result in ("отправлено", "выполнено")})
 
     async def get_settings(self, _: web.Request) -> web.Response:
         entities = [{"id": e, "name": (s.get("attributes") or {}).get("friendly_name", ""), "state": s.get("state")}
@@ -349,6 +408,8 @@ def make_app() -> web.Application:
     app.router.add_get("/api/status", state.status)
     app.router.add_get("/api/history", state.get_history)
     app.router.add_get("/api/views", state.get_views)
+    app.router.add_get("/api/fans", state.get_fan_history)
+    app.router.add_post("/api/fans", state.press_fan)
     app.router.add_get("/api/settings", state.get_settings)
     app.router.add_post("/api/settings", state.save_settings)
     app.router.add_post("/api/control", state.switch_control)

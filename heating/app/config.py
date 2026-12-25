@@ -66,6 +66,11 @@ DEFAULTS: dict[str, Any] = {
     "outage_soc_off": 40,
     "rooms": [],
     "english": None,  # {"Кухня": "Kitchen"}: the home's own names and notes for the English panel
+    # Ventilation, run by hand from the screen with "panel": "fans". kind "exchanger": buttons emulated by a relay
+    # ("start" switches it on and off, "speed" goes to the next speed), its state is read from the power meter "meter".
+    # "recuperator": "switch", "mode" (select), "turbo" (button), "turbo_active", "turbo_time", "result". "fan": "switch".
+    "fans": [],
+    "air": [],  # curves above the ventilation history: [{"entity", "name"}], one unit
     # Screens that only show: [{"title", "place": "tab" | "home" | "building", "note", "groups": [{"title", "items": [{"entity", "name"}]}],
     # "rules": [{"when", "what"}]}]
     "views": [],
@@ -263,9 +268,32 @@ def validate(raw: Any) -> dict[str, Any]:
     s["views"] = [_view(v) for v in s["views"] if isinstance(v, dict)] if isinstance(s["views"], list) else []
     if len({v["title"] for v in s["views"]}) != len(s["views"]):
         raise Invalid("Вкладки: названия не должны повторяться")
+    s["fans"] = [_fan(f) for f in s["fans"] if isinstance(f, dict)] if isinstance(s["fans"], list) else []
+    if len({f["name"] for f in s["fans"]}) != len(s["fans"]):
+        raise Invalid("Вентиляция: названия не должны повторяться")
+    s["air"] = [{"entity": _entity(a.get("entity"), "Вентиляция"), "name": str(a.get("name") or a.get("entity"))[:80]}
+                for a in s["air"] if isinstance(a, dict) and a.get("entity")] if isinstance(s["air"], list) else []
     names = s["english"] if isinstance(s["english"], dict) else {}
     s["english"] = {str(k).strip()[:600]: v.strip()[:600] for k, v in names.items() if isinstance(v, str) and v.strip()}
     return s
+
+
+FAN_FIELDS = {"exchanger": {"start": "switch", "speed": "switch", "meter": "sensor"},
+              "recuperator": {"switch": "switch", "mode": "select", "turbo": "button", "turbo_active": "binary_sensor",
+                              "turbo_time": "number", "result": "sensor"},
+              "fan": {"switch": "switch"}}
+
+
+def _fan(raw: dict[str, Any]) -> dict[str, Any]:
+    name, kind = str(raw.get("name") or "").strip()[:60], raw.get("kind", "fan")
+    if not name or kind not in FAN_FIELDS:
+        raise Invalid("Вентиляция: нужны название и тип")
+    out = {"name": name, "kind": kind}
+    for field, domain in FAN_FIELDS[kind].items():
+        out[field] = _entity(raw.get(field), name)
+        if out[field] and not out[field].startswith(domain + "."):  # only what this button is meant for is ever switched
+            raise Invalid(f"{name}: «{out[field]}» не подходит")
+    return out
 
 
 def _view(raw: dict[str, Any]) -> dict[str, Any]:
@@ -282,7 +310,7 @@ def _view(raw: dict[str, Any]) -> dict[str, Any]:
         {"entity": entity, "name": text(i.get("name"), 80)} for i in rows(g.get("items")) if (entity := _entity(i.get("entity"), title))]}
         for g in rows(raw.get("groups"))]
     return {"title": title, "place": raw["place"] if raw.get("place") in ("home", "building") else "tab",
-            "panel": raw["panel"] if raw.get("panel") in ("water", "banya") else "", "note": text(raw.get("note"), 600), "groups": groups,
+            "panel": raw["panel"] if raw.get("panel") in ("water", "banya", "fans") else "", "note": text(raw.get("note"), 600), "groups": groups,
             "rules": [{"when": text(r.get("when"), 80), "what": text(r.get("what"), 400)} for r in rows(raw.get("rules"))]}
 
 

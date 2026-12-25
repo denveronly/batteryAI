@@ -1,3 +1,9 @@
+## 0.10.0
+- Ventilation by hand: a card with buttons for the heat exchanger, every recuperator and every fan. The speed of the
+  heat exchanger is read from the power of its socket. HeatAI switches nothing here by itself
+- A history of the ventilation like the one of the heating, with CO2 above it
+- Every device has its own lane in the history, also when it did not run
+
 ## 0.9.2
 - The "people in" switches are inside the history card, one card tells everything about the outage, and the measured
   powers are a collapsed block under the charts

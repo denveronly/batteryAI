@@ -101,3 +101,8 @@ nav { flex-wrap:wrap; } #tabs { display:contents; }
 .powers-box { margin:0 0 12px; padding:8px 16px; } .powers-box summary { font-weight:600; } .powers-box .powers { margin-bottom:10px; }
 .system.off .facts { grid-template-columns:repeat(auto-fit,minmax(155px,1fr)); }
 .frame text.idle { opacity:.75; font-style:italic; }
+.fan-card { border:1px solid var(--border); background:var(--card); } .fan-card:hover { border-color:var(--border); } .fan-card.running { border-color:var(--accent); } .fan-card.lost .big { color:var(--muted); }
+.fan-card .big { font-size:26px; } .fan-card .buttons { display:flex; flex-wrap:wrap; gap:6px; margin-top:auto; } .fan-card .buttons button.on { border-color:var(--accent); color:var(--accent); font-weight:600; } button:disabled { opacity:.55; cursor:default; }
+svg.fan { width:30px; height:30px; color:var(--muted); } svg.fan.on { color:var(--accent); } svg.fan.on g { transform-origin:12px 12px; animation:turn 2.5s linear infinite; }
+@keyframes turn { to { transform:rotate(360deg); } } @media (prefers-reduced-motion: reduce) { svg.fan.on g { animation:none; } }
+#view .rooms { margin:12px 0; }
