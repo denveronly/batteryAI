@@ -1,3 +1,7 @@
+## 0.8.7
+- The electric boiler joins only for two reasons: at night when it is colder than -2, and in any tariff when the
+  battery will not be full before the next outage. A setting asks for both at once
+
 ## 0.8.6
 - The boiler is never shown as working without the grid, and its relay is called a relay: whether it heats is up to
   its own thermostat

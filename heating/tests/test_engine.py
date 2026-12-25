@@ -218,9 +218,14 @@ def test_heater_only_below_outdoor_temperature():
 
 
 def test_boiler_helps_on_cold_nights():
-    assert run(NIGHT, out=4, kid=20)["boiler"]["kw"] == 8
-    assert run(NIGHT, out=7, kid=20)["boiler"]["kw"] == 0
-    assert run(DAY, out=4, kid=20)["boiler"]["kw"] == 0
+    assert run(NIGHT, out=-2.1, kid=20)["boiler"]["kw"] == 8
+    assert run(NIGHT, out=-2, kid=20)["boiler"]["kw"] == 0
+    assert run(DAY, out=-4, kid=20)["boiler"]["kw"] == 0
+    assert run(NIGHT, out=-4, kid=20, grid=26000)["boiler"]["kw"] == 0  # 29 - 20 - 8 pump = 1 kW free
+    memory = Memory()
+    assert run(NIGHT, None, memory, out=-2.1, kid=20)["boiler"]["kw"] == 8
+    assert run(NIGHT, None, memory, out=-1.8, kid=20)["boiler"]["kw"] == 8  # no clicking around -2
+    assert run(NIGHT, None, memory, out=-1.4, kid=20)["boiler"]["kw"] == 0
 
 
 def test_unreachable_device_reserves_no_power():
@@ -347,20 +352,37 @@ def test_schedule_is_not_trusted_in_emergency_or_off_schedule():
         assert result["power"]["returns"] is None and result["power"]["need_h"] == 8
 
 
-def charge(soc, battery, now=NIGHT, s=None, memory=None, off=(), **kw):
+def charge(soc, battery, now=NIGHT, s=None, memory=None, off=(), next_h=None, **kw):
     states = world(now, soc=soc, **kw)
+    if next_h is not None:
+        states["sensor.next"] = {"state": (now + timedelta(hours=next_h)).isoformat(), "attributes": {}}
     states["sensor.bat"] = {"state": str(battery), "attributes": {}}
     for name in off:
         states[f"switch.{name}"]["state"] = "unavailable"
     return plan(s or house(), states, now, memory or Memory())
 
 
-def test_boiler_helps_while_the_battery_charges():
-    result = charge(50, 6000, out=8, kid=20, bed=20, office=20)
+def test_boiler_helps_only_when_the_battery_will_not_be_full_in_time():
+    # 25 kWh are missing at 6 kW: 4.2 h
+    assert charge(50, 6000, out=8, kid=20)["boiler"]["kw"] == 0
+    assert charge(50, 6000, out=8, kid=20, next_h=6)["boiler"]["kw"] == 0
+    result = charge(50, 6000, out=8, kid=20, bed=20, office=20, next_h=3)
     assert result["boiler"]["kw"] == 13 and result["heat_pump"]["want"] == "eco"
     assert not by_name(result)["Bed"]["devices"][0]["want"]
-    assert charge(50, 6000, out=8, kid=20, grid=20000)["boiler"]["kw"] == 0  # 29 - 14 - 8 = 7 kW free
-    assert charge(50, 6000, now=DAY, out=8, kid=20)["boiler"]["kw"] == 0
+    assert charge(50, 6000, out=8, kid=20, next_h=3, grid=20000)["boiler"]["kw"] == 0  # 29 - 14 - 8 = 7 kW free
+    assert charge(50, 6000, now=DAY, out=8, kid=20, next_h=3)["boiler"]["kw"] == 13
+    assert charge(50, 6000, out=8, kid=23, bed=23, office=23, next_h=3)["boiler"]["kw"] == 0  # nobody needs the heat
+    memory = Memory()
+    assert charge(50, 6000, out=8, kid=20, next_h=4, memory=memory)["power"]["late"]
+    assert charge(50, 7000, out=8, kid=20, next_h=4, memory=memory)["power"]["late"]  # 3.6 h: faster thanks to the boiler
+    assert not charge(60, 8000, out=8, kid=20, next_h=4, memory=memory)["power"]["late"]
+
+
+def test_boiler_may_need_both_reasons():
+    s = house()
+    s["boiler"]["need_both"] = True
+    for out, hours, kw in ((-4, 3, 13), (-4, 6, 0), (8, 3, 0)):
+        assert charge(50, 6000, s=s, out=out, kid=20, next_h=hours)["boiler"]["kw"] == kw, (out, hours)
 
 
 def test_empty_room_is_warmed_only_on_a_good_night():

@@ -28,7 +28,8 @@ DEFAULTS: dict[str, Any] = {
     "heat_pump": {"switch": "", "power": "", "max_kw": 8.0, "outlet": "", "setpoint": "", "lag": 7.0, "lag_min": 60,
                   "run_kw": 5.0, "eco_kw": 3.0, "mode": "", "eco_option": "ECO", "run_option": "Normal"},
     # stages_kw: the power of each stage; any combination may be on.
-    "boiler": {"switches": [], "stage_switches": [], "power": "", "stages_kw": [8.0, 13.0], "night_below": 5.0, "by_day": False},
+    "boiler": {"switches": [], "stage_switches": [], "power": "", "stages_kw": [8.0, 13.0], "night_below": -2.0, "by_day": False,
+               "need_both": False},  # true: only when it is cold and the battery is late as well,
     "battery": {
         "power": "", "load": "",     # battery power (+ = charging) and the house load behind the inverter
         "capacity_kwh": None, "reserve": 15.0,
@@ -181,7 +182,7 @@ def validate(raw: Any) -> dict[str, Any]:
     if not isinstance(stages, list):
         stages = str(stages or "").replace(";", " ").replace(", ", " ").split()
     boiler["stages_kw"] = [_number(v, "Ступени котла", 0.1, 50) for v in stages][:5]
-    boiler["by_day"] = _flag(boiler["by_day"])
+    boiler["by_day"], boiler["need_both"] = _flag(boiler["by_day"]), _flag(boiler["need_both"])
     battery, outage, banya = s["battery"], s["outage"], s["banya"]
     for key in ("power", "load"):
         battery[key] = _entity(battery[key], "Батарея")

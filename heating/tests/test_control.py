@@ -183,7 +183,7 @@ def test_heat_pump_does_not_count_on_a_boiler_that_is_not_controlled():
 
 
 def test_boiler_may_click_its_stages_itself():
-    h = House(kid=20, bed=20, out=2, grid=9000)
+    h = House(kid=20, bed=20, out=-4, grid=9000)
     h.minute(4)
     assert h.state("switch.boiler") == "on" and h.state("switch.stage1") == "on"
     before = len(h.sent)
@@ -476,7 +476,7 @@ def test_unplanned_outage_does_not_stop_the_pump_with_a_full_battery():
 
 
 def test_a_running_boiler_is_not_counted_twice_and_floors_do_not_click():
-    h = House(kid=20, bed=20, office=20, out=2, soc=97)
+    h = House(kid=20, bed=20, office=20, out=-4, soc=97)
     h.settings["grid"].update(limit_kw=36, margin_kw=1.5)
     h.states["sensor.hp"]["state"] = "0"
     for i in range(240):

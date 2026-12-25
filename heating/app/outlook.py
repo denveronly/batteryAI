@@ -87,7 +87,9 @@ def outlook(settings: dict[str, Any], states: States, now: datetime, memory: Mem
     full_in = None
     if charging and capacity:
         full_in = (100 - soc) / 100 * capacity / power
-    late = bool(full_in and following and full_in > (following - now).total_seconds() / 3600)
+    # Once late, it takes a clear reserve to be in time again: help itself speeds the charging up.
+    left = (following - now).total_seconds() / 3600 if following else None
+    late = memory.late = bool(full_in and left is not None and full_in > left * (0.8 if memory.late else 1))
     return {
         "soc": soc, "power_kw": power, "base_kw": round(base, 2), "charging": charging, "late": late,
         "full_in_h": None if full_in is None else round(full_in, 1),

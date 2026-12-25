@@ -34,6 +34,8 @@ class Memory:
     on: dict[str, bool] = field(default_factory=dict)
     changed: dict[str, float] = field(default_factory=dict)
     short: bool = False
+    cold: bool = False  # cold enough for the boiler
+    late: bool = False  # the battery will not be full before the next outage
     lag_since: float | None = None
     boiler_kw: float = 0.0
     grid: str = "unknown"
@@ -397,23 +399,26 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
         options = sorted((sum(kw for _, kw in picked), [i for i, _ in picked])
                          for n in range(1, len(numbered) + 1) for picked in combinations(numbered, n))
         why, choices = "", []
+        cold = memory.cold = outdoor is not None and outdoor < boiler["night_below"] + (0.5 if memory.cold else 0)
+        late = power["late"]
         if outage or not grid_on:
             backup["reason"] = "нет света" if outage else "неизвестно, есть ли сеть"
         elif settings["control"]["enabled"] and not settings["control"]["boiler"]:
             backup["reason"] = "управление котлом выключено в настройках"  # so nothing may count on its heat
         elif not waiting:
             backup["reason"] = "все комнаты прогреты"
-        elif not night and not (boiler["by_day"] and short and very_cold):
-            backup["reason"] = "только ночной тариф"
-        elif short and very_cold:
+        elif short and very_cold and (night or boiler["by_day"]):
             why, choices = f"ниже минимума: {', '.join(very_cold)}", options[::-1]
-        elif charging:
+        elif cold and late if boiler["need_both"] else late:
+            # In any tariff: the heat pump then leaves the inverter's power to the battery.
             # Everything but the largest combination: the battery needs its share of the limit.
-            why, choices = "батарея заряжается через инвертор, котёл греет вместо электрических полов", \
-                (options[:-1] or options)[::-1]
-        elif short or (outdoor is not None and outdoor <= boiler["night_below"]):
-            why = "ночной тариф, " + ("насосу не хватает мощности" if short else f"на улице {outdoor:g}°")
-            choices = options[:1]
+            why, choices = "не успеваем зарядить батарею до отключения, котёл греет вместо насоса", (options[:-1] or options)[::-1]
+        elif cold and night and not boiler["need_both"]:
+            why, choices = f"ночной тариф, на улице {outdoor:g}°", options[:1]
+        elif cold and not boiler["need_both"]:
+            backup["reason"] = "только ночной тариф"
+        else:
+            backup["reason"] = f"на улице не холоднее {boiler['night_below']:g}°, батарея заряжается вовремя"
         blocked = ""
         if boiler_on and not memory.boiler_ts:  # after a restart: what is running already
             on = [is_on(states, e) for e in boiler["stage_switches"]]

@@ -25,7 +25,7 @@ it switches off the electric heat it has started.
    are held at their minimum.
 5. **Price.** Electric heat for comfort runs in the night tariff, or in a device's own hours.
 
-The electric boiler runs at night only, unless allowed by day for rooms below their minimum. It bypasses the
+The electric boiler joins at night when it is colder than -2, and in any tariff when the battery will not be full before the next outage. It bypasses the
 inverter, so while the battery charges it replaces electric floors and the heat pump goes to economy.
 
 Rooms that are not primary get electric comfort heat only when the primary rooms are warm and the battery is
