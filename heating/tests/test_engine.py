@@ -507,3 +507,10 @@ def test_economy_is_never_counted_as_taking_more():
     states = world(NIGHT, up="off", soc=80)
     hours = plan(s, states, NIGHT, Memory())["power"]["hours_by_level"]
     assert hours == sorted(hours)
+
+
+def test_only_known_icons_are_kept():
+    s = house()
+    s["rooms"][0]["icon"], s["rooms"][1]["icon"] = "lion", "<svg>"
+    s = validate(s)
+    assert [r["icon"] for r in s["rooms"][:2]] == ["lion", ""]

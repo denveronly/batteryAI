@@ -71,12 +71,12 @@ input, select { width:100%; min-height:40px; margin-top:3px; padding:6px 9px; fo
 .frame .outage { fill:var(--muted); opacity:.13; } .frame .dim { opacity:.18; } .frame .pick { cursor:pointer; }
 .tip { position:absolute; top:6px; padding:8px 11px; max-width:300px; background:var(--card); border:1px solid var(--border); border-radius:10px; box-shadow:0 4px 16px rgba(0,0,0,.18); pointer-events:none; font-size:13px; }
 .tip i { display:inline-block; width:12px; height:3px; margin-right:6px; vertical-align:middle; }
-button.span { display:grid; grid-template-columns:12px minmax(90px,170px) 44px 1fr 44px 48px; gap:10px; align-items:center; width:100%; padding:6px 8px; border:0; text-align:left; font-variant-numeric:tabular-nums; }
+button.span { display:grid; grid-template-columns:18px minmax(90px,170px) 44px 1fr 44px 48px; gap:10px; align-items:center; width:100%; padding:6px 8px; border:0; text-align:left; font-variant-numeric:tabular-nums; }
 button.span:first-of-type { margin-top:10px; } button.span:hover, button.span.on { background:var(--bg); }
 .key { height:4px; border-radius:2px; } .track { position:relative; height:10px; border-radius:5px; background:var(--track); } .track i { position:absolute; top:0; bottom:0; border-radius:5px; }
 .track u { position:absolute; top:-3px; width:16px; height:16px; margin-left:-8px; border-radius:50%; background:var(--card); border:3px solid var(--text); }
 .times { margin-top:10px; padding:12px; border-radius:10px; background:var(--bg); } .times div { margin-top:4px; }
-@media (max-width:700px) { button.span { grid-template-columns:10px minmax(80px,1.2fr) 40px 1fr 40px 44px; gap:6px; padding:6px 0; font-size:14px; } }
+@media (max-width:700px) { button.span { grid-template-columns:17px minmax(80px,1.2fr) 40px 1fr 40px 44px; gap:6px; padding:6px 0; font-size:14px; } }
 
 .presence { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:12px; padding-top:12px; border-top:1px solid var(--border); }
 .toggle { display:inline-flex; gap:10px; align-items:center; border-radius:99px; } .toggle i { position:relative; width:34px; height:20px; border-radius:10px; background:var(--muted); }
@@ -115,3 +115,5 @@ svg.fan { width:30px; height:30px; color:var(--muted); } svg.fan.on { color:var(
 .config { border-top:1px solid var(--border); padding:4px 0; } .config > summary { font-weight:600; } .config[open] { padding-bottom:16px; } .config fieldset { margin-top:14px; } .config details { margin-top:6px; }
 ::placeholder { color:var(--muted); opacity:.8; }
 .config { scroll-margin-top:84px; } dialog .fields { grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); align-items:end; }
+h3 .icon { width:22px; height:22px; margin-right:8px; vertical-align:-5px; } .toggle .icon { margin-right:-4px; } summary .icon { vertical-align:-5px; margin-right:7px; } button.span .icon { width:18px; height:18px; }
+.mark { fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }

@@ -1,3 +1,6 @@
+## 0.13.0
+- Icons of rooms and buildings before their names: beds, sofa, lamp, lion, steam. Chosen in Settings, Rooms
+
 ## 0.12.1
 - Shorter names of the floor temperatures: Night, Cold Night, Day, Cold night Δ; what each means is in its tooltip
 

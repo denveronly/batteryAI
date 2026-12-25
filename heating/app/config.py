@@ -12,6 +12,7 @@ from typing import Any
 
 ENTITY = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 WINDOW = re.compile(r"^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$")
+ICONS = ("", "bed", "sofa", "lamp", "lion", "double", "steam")  # drawn by the panel before a name
 DEVICE_KINDS = ("water_floor", "ac", "floor", "heater")  # cheapest heat first
 
 DEFAULTS: dict[str, Any] = {
@@ -79,7 +80,7 @@ DEFAULTS: dict[str, Any] = {
 }
 
 ROOM: dict[str, Any] = {
-    "name": "", "floor": "", "priority": 1, "target": 21.0, "minimum": 18.0, "night_boost": 0.0,
+    "name": "", "floor": "", "icon": "", "priority": 1, "target": 21.0, "minimum": 18.0, "night_boost": 0.0,
     "primary": False,    # warmed first; other rooms get electric heat after these are warm
     "presence": False, "occupied": True,  # shown as a switch; an empty room is held at its minimum
     "sensors": [], "thermostat": "", "devices": [],
@@ -232,6 +233,7 @@ def validate(raw: Any) -> dict[str, Any]:
         if name in names:
             raise Invalid(f"Комната «{name}» указана дважды")
         names.add(name)
+        room["icon"] = room["icon"] if room["icon"] in ICONS else ""
         room["floor"] = str(room["floor"] or "").strip()[:40]
         room["priority"] = int(_number(room["priority"], f"{name}: приоритет", 1, 99))
         room["target"] = _number(room["target"], f"{name}: цель", 5, 35)
@@ -318,7 +320,7 @@ def _view(raw: dict[str, Any]) -> dict[str, Any]:
         {"entity": entity, "name": text(i.get("name"), 80)} for i in rows(g.get("items")) if (entity := _entity(i.get("entity"), title))]}
         for g in rows(raw.get("groups"))]
     return {"title": title, "place": raw["place"] if raw.get("place") in ("home", "building") else "tab",
-            "panel": raw["panel"] if raw.get("panel") in ("water", "banya", "fans") else "", "note": text(raw.get("note"), 600), "groups": groups,
+            "panel": raw["panel"] if raw.get("panel") in ("water", "banya", "fans") else "", "icon": raw["icon"] if raw.get("icon") in ICONS else "", "note": text(raw.get("note"), 600), "groups": groups,
             "rules": [{"when": text(r.get("when"), 80), "what": text(r.get("what"), 400)} for r in rows(raw.get("rules"))]}
 
 

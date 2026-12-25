@@ -244,7 +244,7 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
             devices.append({**device, "running": working,
                             "_now_kw": actual if actual is not None else (device["kw"] if working else 0.0)})
         rooms.append({
-            "name": item["name"], "floor": item["floor"], "priority": item["priority"], "temperature": temperature,
+            "name": item["name"], "floor": item["floor"], "icon": item["icon"], "priority": item["priority"], "temperature": temperature,
             "note": note, "minimum": item["minimum"], "primary": item["primary"], "presence": item["presence"],
             "occupied": item["occupied"] or not item["presence"], "thermostat": None, "devices": devices, "_item": item,
         })

@@ -29,12 +29,23 @@ const ICONS = {
   person: "M12 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM5 20c0-4 3-7 7-7s7 3 7 7",
   power: "M13 3 6 13h5l-1 8 7-10h-5z",
   battery: "M4 8h14v9H4zM18 11h2v3h-2M8 11v3M11 11v3",
+  // Of rooms and buildings, chosen in the settings
+  bed: "M3 5v14M3 16h18M21 19v-5a3 3 0 0 0-3-3h-7.5v5M7 10a1.7 1.7 0 1 0 0 3.4A1.7 1.7 0 0 0 7 10z",
+  sofa: "M5.5 10V8a3 3 0 0 1 3-3h7a3 3 0 0 1 3 3v2M3 12a2 2 0 0 1 4 0v2h10v-2a2 2 0 0 1 4 0v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM6 18v2M18 18v2",
+  lamp: "M8.5 3h7l3.5 8H5zM12 11v9M8 20h8",
+  lion: "M12 3.7A3.1 3.1 0 0 1 17.3 5.6A3.1 3.1 0 0 1 20.2 10.6A3.1 3.1 0 0 1 19.2 16.1A3.1 3.1 0 0 1 14.8 19.8A3.1 3.1 0 0 1 9.2 19.8A3.1 3.1 0 0 1 4.8 16.2A3.1 3.1 0 0 1 3.8 10.6A3.1 3.1 0 0 1 6.7 5.6A3.1 3.1 0 0 1 12 3.7zM12 7.2a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 0 0 0-9.6zM10.2 11v.4M13.8 11v.4M11.3 13.3h1.4L12 14z",
+  double: "M5 11V7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4M3 19v-5a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v5M3 16.5h18M8 11V9h3v2M13 11V9h3v2",
+  steam: "M5 12h14l-1.5 8h-11zM8.5 9c1.3-1.3-1.3-2.6 0-3.9s1.3-1.5 0-2.6M15.5 9c1.3-1.3-1.3-2.6 0-3.9s1.3-1.5 0-2.6",
 };
+const ROOM_ICONS = { "": T`нет`, bed: T`Кровать`, sofa: T`Диван`, lamp: T`Лампа`, lion: T`Лев`, double: T`Двуспальная кровать`, steam: T`Пар` };
 const icon = (name) => svg("svg", { viewBox: "0 0 24 24", class: "icon", "aria-hidden": "true" }, svg("path", { d: ICONS[name] }));
 const KINDS = { water_floor: T`Водяной пол`, ac: T`Кондиционер`, floor: T`Электрический пол`, heater: T`Обогреватель` };
 const SHORT = { water_floor: T`Водяной пол`, ac: T`Кондиционер`, floor: T`Эл. пол`, heater: T`Обогреватель` };
 const deg = (v) => v == null ? "—" : `${Number(v).toFixed(1).replace(/\.0$/, "").replace("-", "−")}°`;
 const kw = (v) => v == null ? T`нет данных` : T`${Number(v).toFixed(1)} кВт`;
+// A room's or a building's own icon before its name.
+const iconOf = (name) => data && data.plan && ([...data.plan.rooms, ...data.views.map((v) => ({ name: v.title, icon: v.icon }))].find((r) => r.name === name) || {}).icon || "";
+const named = (name, shown = name) => iconOf(name) ? [icon(iconOf(name)), shown] : [shown];
 let data = null, form = null, entities = new Map(), openRoom = null;
 
 // --- Home
@@ -53,9 +64,9 @@ function batteryNote(p) {
 }
 // Who is at home: the add-on's own switches.
 function presence(p) {
-  const items = [...p.rooms.filter((r) => r.presence).map((r) => [r.name, r.name, r.occupied]), p.banya && ["", T`Баня`, p.banya.occupied]].filter(Boolean);
+  const items = [...p.rooms.filter((r) => r.presence).map((r) => [r.name, r.name, r.occupied]), p.banya && ["", T`Баня`, p.banya.occupied, (data.views.find((v) => v.panel === "banya" && v.icon) || {}).title]].filter(Boolean);
   if (!items.length) return null;
-  return el("div", { className: "presence" }, el("span", { className: "muted", textContent: T`Есть люди:` }), items.map(([name, title, on]) =>
+  return el("div", { className: "presence" }, el("span", { className: "muted", textContent: T`Есть люди:` }), items.map(([name, title, on, building]) =>
     el("button", { type: "button", className: `toggle${on ? " on" : ""}`, role: "switch", ariaChecked: String(on), onclick: async (event) => {
       event.currentTarget.disabled = true;
       try {
@@ -63,7 +74,7 @@ function presence(p) {
         if (!response.ok) throw new Error();
         await refresh();
       } catch { await refresh(); showError(T`Переключатель не сработал, попробуйте ещё раз.`); }
-    } }, el("i"), title)));
+    } }, el("i"), named(building || name, title))));
 }
 const STEPS = [T`Всё греем`, T`Насос экономит`, T`Только главные комнаты`, T`Насос остановлен`];
 const back = (w) => !w.returns ? T`Когда вернётся сеть, неизвестно` : w.why ? T`Свет задерживается, ждём до ${at(w.returns)}` : T`Ждём сеть в ${at(w.returns)}`;
@@ -133,7 +144,7 @@ function tile(r) {
   if (r.temperature != null) { const fill = el("i", { className: r.demand ? "" : "warm" }); fill.style.width = at(r.temperature); scale.append(fill); }
   for (const value of [r.minimum, r.goal]) { const mark = el("u"); mark.style.left = at(value); scale.append(mark); }
   return el("button", { type: "button", className: `room${heats(r) ? " heating" : ""}${r.critical ? " critical" : ""}`, onclick: () => showRoom(r.name) },
-    el("span", { className: "top" }, el("h3", { textContent: r.name }), el("span", { className: "muted small", textContent: T`очередь ${r.priority}` })),
+    el("span", { className: "top" }, el("h3", {}, named(r.name)), el("span", { className: "muted small", textContent: T`очередь ${r.priority}` })),
     el("span", { className: "top" }, el("span", { className: "big", textContent: deg(r.temperature) }), el("span", { className: "muted", textContent: T`цель ${deg(r.goal)}` })),
     el("span", {}, scale, el("span", { className: "muted small", textContent: `${status(r)}${r.note ? ` (${tr(r.note)})` : ""}` })),
     el("span", { className: "devices" }, [  // what heats now comes first
@@ -198,8 +209,10 @@ function renderHistory(h = heating) {
   let at = plot + 18;
   const lanes = [], heading = (name, color) => {
     const group = svg("g", { class: `pick${picked && picked !== name ? " dim" : ""}` });
-    if (color) group.append(svg("line", { x1: 0, x2: 10, y1: at - 4, y2: at - 4, stroke: color, "stroke-width": 3 }));
-    group.append(text(name, color ? 16 : 0, at, { class: "name" }));
+    const own = color && iconOf(name);
+    if (own) group.append(svg("svg", { x: 0, y: at - 12, width: 15, height: 15, viewBox: "0 0 24 24", class: "mark", stroke: color }, svg("path", { d: ICONS[own] })));
+    else if (color) group.append(svg("line", { x1: 0, x2: 10, y1: at - 4, y2: at - 4, stroke: color, "stroke-width": 3 }));
+    group.append(text(name, own ? 19 : color ? 16 : 0, at, { class: "name" }));
     if (color) { group.addEventListener("click", () => pick(name)); }
     lanes.push(group);
     at += 16;
@@ -267,8 +280,8 @@ function renderHistory(h = heating) {
   const share = (v) => `${(v - low) / (high - low) * 100}%`;
   const rows = past.rooms.filter((r) => r.points.length || h === heating).map((r) => {
     const list = r.points.map((p) => p[1]).filter((v) => v != null), now = h.now(r.name);
-    const min = Math.min(...list), max = Math.max(...list), track = el("span", { className: "track" }), key = el("i", { className: "key" });
-    key.style.background = colorOf(h, r.name);
+    const min = Math.min(...list), max = Math.max(...list), track = el("span", { className: "track" }), own = iconOf(r.name), key = own ? icon(own) : el("i", { className: "key" });
+    key.style[own ? "color" : "background"] = colorOf(h, r.name);
     if (list.length) { const bar = el("i"); bar.style.left = share(min); bar.style.width = `max(4px, ${(max - min) / (high - low) * 100}%)`; bar.style.background = colorOf(h, r.name); track.append(bar); }
     if (now != null) { const dot = el("u"); dot.style.left = `clamp(0%, ${share(now)}, 100%)`; track.append(dot); }
     return el("button", { type: "button", className: `span${picked === r.name ? " on" : ""}`, ariaPressed: String(picked === r.name), onclick: () => pick(r.name) },
@@ -374,7 +387,7 @@ const degrees = (device, keys) => keys.map((key) => {
   return label;
 });
 const newDevice = () => ({ entity: "", kind: "heater", kw: 1, power: "", phase: "", control: true, learn: true, keep: false, window: "", ...Object.fromEntries(Object.keys(EXTRA).map((key) => [key, null])) });
-const newRoom = () => ({ name: "", floor: "", priority: form.rooms.length + 1, target: 21, minimum: 18, night_boost: 0, primary: false, presence: false, occupied: true, sensors: [], thermostat: "", devices: [] });
+const newRoom = () => ({ name: "", floor: "", icon: "", priority: form.rooms.length + 1, target: 21, minimum: 18, night_boost: 0, primary: false, presence: false, occupied: true, sensors: [], thermostat: "", devices: [] });
 
 function stepper(room, key, title, step, low, high, show) {
   const output = el("output", { textContent: show(room[key]) });
@@ -415,7 +428,7 @@ async function showRoom(name) {
   const live = data.plan && data.plan.rooms.find((r) => r.name === name);
   const note = el("span", { className: "muted", role: "status" });
   dialog.replaceChildren(el("div", { className: "sheet" },
-    el("div", { className: "top" }, el("h3", { textContent: name }), el("button", { type: "button", textContent: T`Закрыть`, onclick: () => dialog.close() })),
+    el("div", { className: "top" }, el("h3", {}, named(name)), el("button", { type: "button", textContent: T`Закрыть`, onclick: () => dialog.close() })),
     live && el("div", {}, el("span", { className: "big", textContent: deg(live.temperature) }), " ", el("span", { className: "muted", textContent: status(live) })),
     live && chart(pointsOf(name), live), live && decisions(live),
     el("div", { className: "steppers" }, stepper(room, "target", T`Цель`, 0.5, 5, 35, deg), stepper(room, "minimum", T`Минимум`, 0.5, 5, 35, deg),
@@ -462,8 +475,8 @@ function roomConfig(room, redraw) {
     form.rooms.splice(form.rooms.indexOf(room), 1); redraw(T`Комната удалится после «Сохранить».`);
   } });
   const key = room.name, box = el("details", { className: "config", open: unfolded.has(key), ontoggle: (e) => { if (e.target === box) unfolded[box.open ? "add" : "delete"](key); } },
-    el("summary", { textContent: key ? `${room.priority}. ${tr(key)}` : T`Новая комната` }),
-    el("div", { className: "fields" }, field(room, "name", T`Название`, "text"), field(englishNames.get(room), "english", T`Название по-английски`, "text"), field(room, "floor", T`Этаж`, "text"),
+    el("summary", {}, key && room.icon ? icon(room.icon) : "", key ? `${room.priority}. ${tr(key)}` : T`Новая комната`),
+    el("div", { className: "fields" }, field(room, "name", T`Название`, "text"), field(englishNames.get(room), "english", T`Название по-английски`, "text"), field(room, "floor", T`Этаж`, "text"), choice(room, "icon", T`Иконка`, ROOM_ICONS),
       flag(room, "primary", T`Главная комната: греть первой`), flag(room, "presence", T`Показывать переключатель «есть люди»`),
       field(room, "thermostat", T`Термостат отопления`, E), field(room, "sensors", T`Датчики температуры, через запятую`, E)),
     devices, remove);
@@ -579,7 +592,7 @@ function building(v, p) {
     return [i.state === "on", kind, ["on", "off"].includes(i.state) ? tr(i.name) : viewValue(i), i.name];
   }).sort((a, b) => b[0] - a[0]);
   return el("button", { type: "button", className: `room${bath && bath.running ? " heating" : ""}`, onclick: () => showBuilding(v.title) },
-    el("span", { className: "top" }, el("h3", { textContent: v.title }), warmth && el("span", { className: "muted small", textContent: warmth.name })),
+    el("span", { className: "top" }, el("h3", {}, named(v.title)), warmth && el("span", { className: "muted small", textContent: warmth.name })),
     el("span", { className: "top" }, el("span", { className: "big", textContent: deg(warmth ? Number(warmth.state) : null) }), bath && el("span", { className: "muted", textContent: bath.active ? T`Импульсами` : T`Выключен` })),
     bath && el("span", { className: "muted small", textContent: capital(bath.reason) }),
     el("span", { className: "devices" }, chips.map(chip), gone.length ? el("span", { className: "device", title: gone.map((i) => tr(i.name)).join(", ") }, T`нет связи: ${gone.length}`) : null),
@@ -592,7 +605,7 @@ function buildings(p) {
 function showBuilding(title) {
   const view = data.views.find((v) => v.title === title), dialog = $("room");
   openRoom = view;
-  dialog.replaceChildren(el("div", { className: "sheet view" }, el("div", { className: "top" }, el("h3", { textContent: title }), el("button", { type: "button", textContent: T`Закрыть`, onclick: () => dialog.close() })), viewBody(view)));
+  dialog.replaceChildren(el("div", { className: "sheet view" }, el("div", { className: "top" }, el("h3", {}, named(title)), el("button", { type: "button", textContent: T`Закрыть`, onclick: () => dialog.close() })), viewBody(view)));
   dialog.showModal();
 }
 // Hot water: what is decided now, and its settings. The form is kept while the page refreshes.
