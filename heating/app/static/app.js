@@ -186,12 +186,12 @@ function renderHistory(h = heating) {
     box.replaceChildren(head, el("p", { className: "muted", textContent: h.error || (past ? h.empty : T`Загружаю историю…`) }), h.extra() || "");
     return;
   }
-  const width = Math.max(300, box.clientWidth - 34), narrow = width < 640, left = narrow ? 92 : 150, right = 6;
+  const inner = getComputedStyle(box), width = Math.max(300, Math.floor(box.clientWidth - parseFloat(inner.paddingLeft) - parseFloat(inner.paddingRight))), narrow = width < 640, wide = width > 1250, left = narrow ? 92 : 150, right = 6;
   const x = (t) => left + (t - past.from) / (past.to - past.from) * (width - left - right);
   const values = past.rooms.flatMap((r) => r.points.map((p) => p[1])).filter((v) => v != null);
   const spread = values.length ? Math.max(...values) - Math.min(...values) : 0, step = [1, 2, 5, 10, 20, 50, 100, 200, 500].find((v) => spread / v <= 8) || 1000;
   const low = values.length ? Math.floor(Math.min(...values) / step) * step : 18, high = Math.max(low + 2 * step, values.length ? Math.ceil(Math.max(...values) / step) * step : 24);
-  const plot = values.length ? 210 : 10, y = (v) => 10 + (high - v) / (high - low) * (plot - 10);
+  const plot = values.length ? (wide ? 270 : 210) : 10, y = (v) => 10 + (high - v) / (high - low) * (plot - 10);
   const parts = [], text = (string, tx, ty, attributes = {}) => { const node = svg("text", { x: tx, y: ty, ...attributes }); node.textContent = tr(string); return node; };
 
   // Lanes under the plot; what never ran keeps its own empty lane.
@@ -228,7 +228,7 @@ function renderHistory(h = heating) {
 
   for (const [a, b] of past.outages) parts.push(svg("rect", { class: "outage", x: x(a), y: 10, width: Math.max(1, x(b) - x(a)), height: height - 28 }));
   if (values.length) for (let v = low; v <= high; v += step) parts.push(svg("line", { class: "grid", x1: left, x2: width - right, y1: y(v), y2: y(v) }), text(`${v}${h.unit}`, left - 8, y(v) + 4, { "text-anchor": "end" }));
-  const every = (hours > 24 ? 12 : hours > 12 ? 4 : 2) * (narrow && hours <= 24 ? 2 : 1), tick = new Date(past.from * 1000);
+  const every = (hours > 24 ? 12 : hours > 12 ? 4 : 2) * (narrow && hours <= 24 ? 2 : 1) / (wide ? 2 : 1), tick = new Date(past.from * 1000);
   tick.setMinutes(0, 0, 0);
   for (tick.setHours(Math.ceil((tick.getHours() + 1) / every) * every); tick / 1000 < past.to; tick.setHours(tick.getHours() + every)) {
     const tx = x(tick / 1000), day = tick.getHours() === 0;
@@ -281,6 +281,12 @@ function renderHistory(h = heating) {
   box.replaceChildren(head, frame, pumps || "", el("div", { className: "muted small" }, past.outages.length ? T`Серый фон: не было света. ` : "", h === heating ? T`Полосы показывают реальную работу, а не план. Нажмите на комнату, чтобы выделить её.` : T`Нажмите на название, чтобы выделить его.`),
     ...rows, h.extra() || "", times || "", h.error ? el("p", { className: "muted", textContent: h.error }) : "");
 }
+// On a wide screen small floors stand side by side, each as wide as its number of cards asks.
+function group(title, rooms) {
+  const box = el("section", {}, title, rooms);
+  box.style.setProperty("--cards", rooms.children.length);
+  return box;
+}
 function renderHome() {
   const p = data.plan;
   if (!p) { $("home").replaceChildren(el("p", { className: "muted", textContent: T`Первый расчёт ещё идёт.` })); return; }
@@ -289,7 +295,7 @@ function renderHome() {
   const order = [...floors.keys()].sort((a, b) => b.localeCompare(a, "ru", { numeric: true }));  // upper floors on top
   $("home").replaceChildren(
     ...p.warnings.map((w) => el("div", { className: "warning", textContent: w })), heating.box, learned() || "", system(p), recent() || "",
-    ...order.flatMap((floor) => [el("h2", { textContent: floor || T`Комнаты` }), el("div", { className: "rooms" }, floors.get(floor).map(tile))]), ...buildings(p), ...homeViews(),
+    el("div", { className: "floors" }, order.map((floor) => group(el("h2", { textContent: floor || T`Комнаты` }), el("div", { className: "rooms" }, floors.get(floor).map(tile)))), buildings(p).length ? group(...buildings(p)) : ""), ...homeViews(),
     p.rooms.length ? el("p", { className: "muted small", textContent: T`Оранжевым отмечено то, что должно греть по плану. Нажмите на комнату, чтобы увидеть причины и поменять настройки.` })
       : el("div", { className: "panel" }, el("p", { textContent: T`Комнат пока нет.` }), el("button", { type: "button", className: "primary", textContent: T`Добавить комнату`, onclick: () => showRoom(null) })));
   renderHistory();

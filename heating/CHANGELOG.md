@@ -1,3 +1,7 @@
+## 0.11.2
+- The panel uses the whole width of a large screen: a wider and taller history with twice as many time marks, small
+  floors side by side, the latest decisions in two columns
+
 ## 0.11.1
 - A heater that HeatAI itself switched off for an update is no longer taken for one switched off by a person, when
   the socket reports it late. Before, such a heater was left alone for two hours
