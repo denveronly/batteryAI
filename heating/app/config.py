@@ -27,7 +27,7 @@ DEFAULTS: dict[str, Any] = {
     "frost_below": -5.0,         # the heat pump alone is not enough below this
     "heat_pump": {"switch": "", "power": "", "max_kw": 8.0, "outlet": "", "setpoint": "", "lag": 7.0, "lag_min": 60,
                   "run_kw": 5.0, "eco_kw": 3.0, "mode": "", "eco_option": "ECO", "run_option": "Normal",
-                  "levels_kw": [3.0, 5.0]},  # the history shows less as economy, more as boost
+                  "levels_kw": [5.0, 7.5]},  # the history shows less as economy, more as boost
     "wood": {"temp": "", "above": 40.0},  # a wood boiler that nobody switches: it works while it is this hot
     # stages_kw: the power of each stage; any combination may be on.
     "boiler": {"switches": [], "stage_switches": [], "power": "", "stages_kw": [8.0, 13.0], "night_below": -2.0, "by_day": False,

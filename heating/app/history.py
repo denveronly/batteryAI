@@ -8,7 +8,7 @@ from typing import Any
 from engine import is_on
 
 HOURS = (12, 24, 72)
-IDLE_KW = 0.4  # the heat pump is on, but its compressor rests
+IDLE_KW = 0.5  # the heat pump is on, but its compressor rests
 POINTS = 288  # per line; longer series are averaged
 MERGE = 120  # s; a source that drops out for less than this is drawn as one run
 

@@ -1,3 +1,8 @@
+## 0.10.1
+- In the history the heat pump is coloured by its power: green up to 5 kW, yellow up to 7.5, red above, grey while its
+  compressor rests. The borders are in the settings
+- A wood boiler that nobody switches is shown as working while it is hot enough (`wood`)
+
 ## 0.10.0
 - Ventilation by hand: a card with buttons for the heat exchanger, every recuperator and every fan. The speed of the
   heat exchanger is read from the power of its socket. HeatAI switches nothing here by itself
