@@ -7,11 +7,14 @@ answer may be tested: one device on for a few minutes, only with the grid on and
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from statistics import median
 from typing import Any
 
 from engine import FLOOR_LIKE, States, is_on, kilowatts, running
+
+_LOGGER = logging.getLogger(__name__)
 
 BEFORE, SKIP, AFTER = 3, 2, 3      # readings used, left out while meters catch up, and used after a switch
 STEADY = 0.25                      # kW the load may wander within the readings used
@@ -96,7 +99,12 @@ class Learner:
         if None in before or None in after or max(before) - min(before) > STEADY or max(after) - min(after) > STEADY:
             return False
         step = (median(after) - median(before)) * (1 if last[entity] else -1)
-        return SMALLEST <= step <= LARGEST and self._add(entity, step)
+        if not SMALLEST <= step <= LARGEST:
+            return False
+        self._add(entity, step)
+        found = estimate(self.data["samples"][entity])
+        _LOGGER.info("Measured %s: %.2f kW, readings %d, estimate %.2f kW%s", entity, step, found["count"], found["kw"], "" if found["sure"] else ", not sure yet")
+        return True
 
     def _add(self, entity: str, kw: float) -> bool:
         samples = self.data["samples"].setdefault(entity, [])

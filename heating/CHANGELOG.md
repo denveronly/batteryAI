@@ -1,3 +1,6 @@
+## 0.13.3
+- Every measured power is written to the log of the add-on
+
 ## 0.13.2
 - A heat pump mode chosen by a person right before or during an update is left alone, as at any other time
 
