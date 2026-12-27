@@ -549,7 +549,7 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
             if want and grid_on and ts < memory.blocked.get(entity, 0):
                 blocked_now = True
                 want, why = False, "недавно не хватило места в лимите сети, ждём"
-            if want and grid_on and device["kw"] > 0:  # a water floor takes nothing itself
+            if want and grid_on and kind != "water_floor":  # its switch is only a small circulation pump
                 blocked = budget.take(device["kw"], device["phase"], bool(device["running"]),
                                       inside=kind != "ac", now_kw=device["_now_kw"])
                 if blocked:

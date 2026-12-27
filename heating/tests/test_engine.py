@@ -411,7 +411,7 @@ def test_a_blink_of_the_heat_pumps_network_switches_nothing_off():
 
 def test_a_water_floor_is_not_stopped_by_the_grid_limit():
     s = settings()
-    s["rooms"][0]["devices"][0].update(kind="water_floor", kw=0)
+    s["rooms"][0]["devices"][0].update(kind="water_floor", kw=0.06)  # only its pump
     floor = [d for d in by_name(run(NIGHT, s, grid=50000, kid=20))["Kid"]["devices"] if d["kind"] == "water_floor"][0]
     assert floor["want"], floor["reason"]
 
