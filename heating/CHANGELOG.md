@@ -2,7 +2,8 @@
 - Waves of battery charging no longer switch floors and the heat pump's mode every few minutes: charging counts for
   15 more minutes, "not charged in time" for 30
 - When the heat pump drops out of Wi-Fi for up to 5 minutes, its last reading counts, so heaters and floors stay on
-- A water floor that takes no power itself is no longer stopped by the grid limit
+- A water floor that takes no power itself is no longer stopped by the grid limit. A device with its own thresholds that
+  was stopped for another reason goes on afterwards up to its upper threshold
 
 ## 0.13.3
 - Every measured power is written to the log of the add-on

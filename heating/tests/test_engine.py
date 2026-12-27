@@ -549,3 +549,14 @@ def test_only_known_icons_are_kept():
     s["rooms"][0]["icon"], s["rooms"][1]["icon"] = "lion", "<svg>"
     s = validate(s)
     assert [r["icon"] for r in s["rooms"][:2]] == ["lion", ""]
+
+
+def test_a_floor_stopped_for_another_reason_goes_on_to_its_upper_threshold():
+    s, memory = settings(min_switch_min=0), Memory()
+    s["rooms"][0]["devices"][0].update(kind="water_floor", kw=0, on_below=20, off_above=24)
+    def want(minutes, kid):
+        return by_name(run(NIGHT + timedelta(minutes=minutes), s, memory, grid=5000, out=8, kid=kid))["Kid"]["devices"][0]["want"]
+    assert want(0, 19.5) and want(1, 22)
+    memory.on["switch.kid"] = False  # something else stopped it for a while
+    assert want(2, 22)
+    assert not want(3, 24.5) and not want(4, 22)

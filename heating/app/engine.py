@@ -34,6 +34,7 @@ class Memory:
     demand: dict[str, bool] = field(default_factory=dict)
     on: dict[str, bool] = field(default_factory=dict)
     changed: dict[str, float] = field(default_factory=dict)
+    wished: dict[str, bool] = field(default_factory=dict)  # what own thresholds of a device last said
     short: bool = False
     cold: bool = False  # cold enough for the boiler
     late: bool = False  # the battery will not be full before the next outage
@@ -465,8 +466,11 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
             comfort = room["goal"] > room["minimum"] or room["occupied"]
             if temperature is not None and comfort:
                 if device["on_below"] is not None:
-                    demand = temperature < device["off_above"] if (before if before is not None else device["running"]) \
-                        else temperature <= device["on_below"]
+                    # By what the thresholds said last, not by whether it ran: stopped in between for another
+                    # reason, it goes on up to its upper threshold instead of waiting for the lower one.
+                    was = memory.wished.get(entity, device["running"])
+                    demand = temperature < device["off_above"] if was else temperature <= device["on_below"]
+                    memory.wished[entity] = demand
                 elif kind == "floor":
                     demand = night_floor = temperature < room["goal"] + FLOOR_OVER
             allowed = in_window(device["window"], now) if device["window"] else night
