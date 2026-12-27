@@ -360,6 +360,16 @@ hour (plus the safety margin):
   hours;
 - outage in the cheapest tariff: it charges for the whole outage, and if the outage runs
   past the cheap hours, also for the time until they return.
+
+Only the programs that run from now until the outage starts (and up to 30 minutes after, in
+case the grid goes later) are raised to that SOC; one that already holds more is left alone.
+Later programs keep the plan, so the battery is not recharged at the higher price after the
+outage. It ends when the scheduled outage is over.
+
+When the battery needs longer than *Charge before an outage* to get there, the charge starts
+earlier, from *Grid charging speed* (Settings → Prediction tuning, 12 % per hour by default).
+If the outage gets longer meanwhile (tomorrow's schedule came out), the SOC is raised.
+
 The Battery control card shows the decision and the reason before the outage. While the optional
 *Emergency outages* sensor is on (on / true / active, or a number above 0), tariffs are
 ignored and the battery is charged to the pre-outage SOC.

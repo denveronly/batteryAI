@@ -40,7 +40,7 @@ import claude_code_engine
 import openai_engine
 import backup
 from bill import BillRecorder, bill_report, reprice_month
-from collector import UNAVAILABLE, active_program, collect, has_data, outage_minutes, parse_hhmm, to_float, weather_details
+from collector import UNAVAILABLE, active_program, collect, has_data, outage_minutes, parse_hhmm, program_ranges, to_float, weather_details
 from config import DATA_DIR, BatteryBms, Options, SettingsError, load_settings, parse_settings, save_settings
 from db import READING_FIELDS, Database, accuracy_report, economy_report, monthly_summary
 from ha import HAError, HomeAssistant, container_env
@@ -50,6 +50,7 @@ PORT = int(os.environ.get("BATTERYAI_PORT", "8099"))
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_CHART_POINTS = 2500
 OUTAGE_RERUN_SECONDS = 30 * 60  # at most one extra prediction per 30 min when outages change
+OUTAGE_LATE_SECONDS = 30 * 60  # the grid may go this much later than scheduled
 REQUIRED_SENSORS = ("today_forecast", "tomorrow_forecast", "battery_soc", "load_power", "today_consumption")
 
 _LOGGER = logging.getLogger("batteryai")
@@ -209,14 +210,19 @@ class BatteryAI:
                 return
             outage_at = now + minutes * 60 if minutes is not None else None
             moved_on = minutes is not None and minutes > threshold and outage_at > running["outage_at"] + 1800
-            if moved_on or now > running["outage_at"] + 12 * 3600:
+            over = bool(running.get("outage_end")) and now > running["outage_end"]
+            if moved_on or over or now > running["outage_at"] + 12 * 3600:
                 await self.end_precharge(running)
+            elif minutes and running.get("slots") and abs(outage_at - running["outage_at"]) < 1800:
+                await self._extend_precharge(now, outage_at, running)
             return
         if minutes is not None and minutes > 0:
             await self.tariff_aware_plan(now, now + minutes * 60)  # shown on the dashboard
         else:
             self.outage_plan = None
-        if minutes is None or not self.control.get("precharge_enabled", True) or not 0 < minutes <= threshold:
+        if minutes is None or not self.control.get("precharge_enabled", True) or not minutes > 0:
+            return
+        if minutes > max(threshold, self.charge_minutes(self.outage_plan)):
             return
         if self.control["mode"] == "charge_all" or not any(p.soc_entity for p in self.opts.deye_programs):
             return
@@ -226,6 +232,7 @@ class BatteryAI:
             return  # already charged for this outage (and stopped by hand)
         soc = self.opts.outage_precharge_soc_percent
         reason = f"An outage is expected in {minutes:.0f} minutes; all programs are set to {soc}% with grid charge on."
+        slots = None  # every program
         decision = await self.tariff_aware_plan(now, outage_at)
         if self.emergency_charge:
             reason = f"Emergency outages are on: tariffs are ignored and all programs are set to {soc}% with grid charge on (outage in {minutes:.0f} minutes)."
@@ -234,17 +241,53 @@ class BatteryAI:
                 return  # checked again every minute (the SOC may drop)
             soc = decision["target_soc"]
             reason = decision["reason"]
+            slots = self.programs_until(now, outage_at)
         previous_mode = self.control["mode"]
         socs = await control.read_socs(self.ha, self.opts) if previous_mode == "off" else {}
-        actions = await control.charge_all(self.ha, self.opts, self.control, soc)
+        actions = await control.charge_all(self.ha, self.opts, self.control, soc, slots)
         self.control.update(
             mode="charge_all", since=now, last_actions=actions, precharge_done_for=outage_at,
-            precharge={"outage_at": outage_at, "previous_mode": previous_mode, "socs": socs, "soc": soc, "started": now},
+            precharge={"outage_at": outage_at, "previous_mode": previous_mode, "socs": socs, "soc": soc, "started": now,
+                       "outage_end": decision["outage_end"] if decision else None,
+                       "slots": sorted(slots) if slots is not None else None},
         )
         control.save_state(self.control)
         at = datetime.fromtimestamp(outage_at, self.tz).strftime("%H:%M")
-        _LOGGER.info("Outage in %.0f minutes (%s): charging every program to %d%%: %s", minutes, at, soc, actions)
+        which = "every program" if slots is None else f"P{', P'.join(map(str, sorted(slots)))}"
+        _LOGGER.info("Outage in %.0f minutes (%s): charging %s to %d%%: %s", minutes, at, which, soc, actions)
         await self.notify_actions(actions, f"outage at {at}, charging to {soc}%", reason)
+
+    def charge_minutes(self, decision: dict[str, Any] | None) -> float:
+        """How long the tariff-aware charge to what the outage needs takes from the grid."""
+        if not decision or not decision["charge"] or decision["soc"] is None:
+            return 0
+        return max(0.0, decision["target_soc"] - decision["soc"]) / self.opts.grid_charge_percent_per_hour * 60
+
+    async def _extend_precharge(self, now: float, outage_at: float, running: dict[str, Any]) -> None:
+        """The outage got longer while charging for it (e.g. tomorrow's schedule came out and it
+        goes on after midnight): charge to what it needs now."""
+        decision = await self.tariff_aware_plan(now, outage_at)
+        if decision is None or not decision["charge"] or decision["outage_end"] < running["outage_end"] + 900:
+            return
+        running["outage_end"] = decision["outage_end"]
+        if decision["target_soc"] > running["soc"]:
+            running["soc"] = decision["target_soc"]
+            actions = await control.charge_all(self.ha, self.opts, self.control, running["soc"], set(running["slots"]))
+            _LOGGER.info("The outage got longer: charging to %d%%: %s", running["soc"], actions)
+            await self.notify_actions(actions, f"the outage got longer, charging to {running['soc']}%", decision["reason"])
+        control.save_state(self.control)
+
+    def programs_until(self, now: float, outage_at: float) -> set[int] | None:
+        """Programs in effect from now until the outage starts (plus OUTAGE_LATE_SECONDS, as
+        the grid may go a little later); None (every program) when their times are unknown.
+        Later programs keep the plan: raising them would recharge the battery from the grid
+        after the outage, whatever the tariff."""
+        programs = (self.last_snapshot or {}).get("deye_programs") or []
+        ranges = program_ranges(programs, self.opts.program_time_marks == "end")
+        slots = planning.slots_between(
+            ranges, datetime.fromtimestamp(now, self.tz), datetime.fromtimestamp(outage_at + OUTAGE_LATE_SECONDS, self.tz)
+        )
+        return set(slots) or None
 
     async def _check_emergency(self, now: float, running: dict[str, Any] | None) -> bool:
         """Emergency outages (emergency outage sensor on) with "Charge on emergency outages":
@@ -583,16 +626,21 @@ class BatteryAI:
         if snapshot["outages_state"] is None:
             return
         attrs = snapshot["outages_attrs"] or {}
-        # The minutes count down every reading: compare the outage's start (10-minute steps),
-        # not the minutes, so only a new or moved outage counts as a change.
-        key = json.dumps(
-            [snapshot["outages_state"], attrs.get("emergency_outages"), (attrs.get("outage_starts") or "")[:15]]
-        )
-        previous, self._last_outage_key = self._last_outage_key, key
-        if previous is None or previous == key or not self.can_predict or self.analysis_running:
+        # The minutes count down every reading: compare the outage's start and length (nearest
+        # 10 minutes), not the minutes, so only a new, moved or longer outage counts as a change.
+        starts, length = attrs.get("outage_starts"), attrs.get("outage_duration_minutes")
+        start = round(datetime.fromisoformat(starts).timestamp() / 600) if starts else None
+        key = json.dumps([
+            snapshot["outages_state"], attrs.get("emergency_outages"), start,
+            round(length / 10) if starts and length else None,
+        ])
+        if self._last_outage_key is None:
+            self._last_outage_key = key
+        if self._last_outage_key == key or not self.can_predict:
             return
-        if time.time() - self._last_outage_run < OUTAGE_RERUN_SECONDS:
-            return
+        if self.analysis_running or time.time() - self._last_outage_run < OUTAGE_RERUN_SECONDS:
+            return  # not forgotten: checked again at the next reading
+        self._last_outage_key = key
         self._last_outage_run = time.time()
         _LOGGER.info("Outage information changed; running an extra prediction")
         self.spawn(self.run_analysis("outage"))

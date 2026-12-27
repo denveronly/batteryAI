@@ -577,7 +577,9 @@ function renderControl() {
   $("prechargeToggle").disabled = !c.can_write || !o.entity;
   $("prechargeLabel").replaceChildren(
     "Charge before scheduled outages ",
-    el("span", { class: "hint" }, `— set every program to ${c.precharge_smart && c.precharge_smart_applies ? "up to " : ""}${c.precharge_soc}% with grid charge on ${fmtDuration(c.precharge_minutes)} before an outage`),
+    el("span", { class: "hint" }, c.precharge_smart && c.precharge_smart_applies
+      ? `— ${fmtDuration(c.precharge_minutes)} before an outage, raise the programs until it starts to what it needs (up to ${c.precharge_soc}%) with grid charge on`
+      : `— set every program to ${c.precharge_soc}% with grid charge on ${fmtDuration(c.precharge_minutes)} before an outage`),
   );
   $("keepGridCharge").checked = c.keep_grid_charge;
   $("keepGridCharge").disabled = !c.can_write;

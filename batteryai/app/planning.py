@@ -433,8 +433,11 @@ def apply_outage_cap(
                 why = f"the outage until {datetime.fromtimestamp(w_end, tz):%H:%M} needs it"
                 break
             if occ_end <= w_start and w_start - occ_end < 18 * 3600:
+                # A later program charges for the outage only if it has the time for it: one that
+                # starts minutes before the outage (e.g. the night one at 23:25) does not.
+                lead = (need_soc(w_start, w_end) - opts.min_soc_percent) / opts.grid_charge_percent_per_hour * 3600
                 charger = any(
-                    s != slot and o_start >= occ_end - 60 and o_start < w_start and charges
+                    s != slot and o_start >= occ_end - 60 and o_start <= w_start - max(lead, 60) and charges
                     for s, (o_start, _, charges) in occurrences.items()
                 )
                 if not charger:
@@ -575,7 +578,7 @@ def apply_pv_room(
     return changed
 
 
-def _slots_between(ranges: dict[int, tuple[int, int]], start: datetime, end: datetime) -> list[int]:
+def slots_between(ranges: dict[int, tuple[int, int]], start: datetime, end: datetime) -> list[int]:
     """Programs in effect at any moment from start to end (at most a day)."""
     slots: list[int] = []
     t = start
@@ -621,7 +624,7 @@ def apply_expected_outages(
         prepare_from = max(window.get("prepare_from", window["start"]), now_ts) - 60
         until = window.get("until", window["end"])
         span = f"{window['from']}–{window['to']}" + (f" (±{shift} h)" if shift else "")
-        for slot in _slots_between(ranges, datetime.fromtimestamp(prepare_from, tz), datetime.fromtimestamp(until, tz)):
+        for slot in slots_between(ranges, datetime.fromtimestamp(prepare_from, tz), datetime.fromtimestamp(until, tz)):
             program = by_slot.get(slot)
             if program is None:
                 continue
