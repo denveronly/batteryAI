@@ -549,3 +549,52 @@ def test_what_the_limit_stopped_rests():
 
 def test_control_is_off_by_default():
     assert validate({})["control"]["enabled"] is False
+
+
+def test_a_heater_switched_on_by_hand_stays_on_although_the_plan_agreed_at_first():
+    h = House(kid=21.9, bed=22, office=22, out=8, soc=90)  # the goal is 22: not cold enough to start by itself
+    kid = h.settings["rooms"][0]["devices"][0]
+    kid["keep"] = True
+    h.set("binary_sensor.grid", "off")
+    h.set("sensor.grid", "unavailable")
+    h.minute(5)
+    assert h.state("switch.kid") == "off"
+    h.set("switch.kid", "on")
+    h.minute(3)
+    h.set("sensor.kid", 22.6)
+    h.minute(60)
+    assert h.state("switch.kid") == "on"
+    h.minute(65)  # two hours are over
+    assert h.state("switch.kid") == "off"
+
+
+def test_an_outage_does_not_undo_what_a_person_did_with_a_heater_that_runs_to_the_last():
+    for keep in (True, False):
+        h = House(now=DAY, kid=23, bed=23, office=23, out=8, soc=90)
+        h.settings["rooms"][0]["devices"][0]["keep"] = keep
+        h.minute(3)
+        h.set("switch.kid", "on")
+        h.minute(3)
+        h.set("binary_sensor.grid", "off")
+        h.set("sensor.grid", "unavailable")
+        h.minute(10)
+        assert h.state("switch.kid") == ("on" if keep else "off")
+    h = House(now=DAY, kid=23, bed=23, office=23, out=8, soc=90)
+    h.settings["rooms"][0]["devices"][0]["keep"] = True
+    h.minute(3)
+    h.set("switch.kid", "on")
+    h.set("binary_sensor.grid", "off")
+    h.minute(3)
+    h.set("sensor.soc", 5)  # nearly empty: off, whoever switched it on
+    h.minute(3)
+    assert h.state("switch.kid") == "off"
+
+
+def test_our_own_switching_is_not_taken_for_a_person():
+    h = House(kid=20, out=8)
+    h.minute(30)
+    h.set("sensor.kid", 23)
+    h.minute(30)
+    h.set("sensor.kid", 20)
+    h.minute(30)
+    assert not h.controller.data["manual"] and ("switch.kid", "выключить") in h.sent

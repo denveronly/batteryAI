@@ -1,3 +1,10 @@
+## 0.14.1
+- A heater switched by hand is left alone for the set hours also when the plan agreed with it at that moment. Before, it
+  was switched off as soon as the room reached its goal
+- The start of an outage no longer undoes a manual change of a heater that runs to the last without the grid. An almost
+  empty battery still does
+- A device with "Control it: No" is not switched off when the add-on stops
+
 ## 0.14.0
 - A water floor may be warmed for the last minutes of the night tariff whatever the room temperature, when it is colder
   outside than set. Not in an outage; off until it is set in the room's window

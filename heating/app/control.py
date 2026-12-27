@@ -168,7 +168,7 @@ class Controller:
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         # Orders do not survive a restart: what happened to the devices meanwhile is nobody's choice.
-        self.data = {"kept": {}, "manual": {}, "outage": False, "on": False, **(data or {}), "orders": {}}
+        self.data = {"kept": {}, "manual": {}, "outage": False, "on": False, **(data or {}), "orders": {}, "seen": {}}
 
     def pause(self) -> bool:
         """Control is off. The next step() starts anew. True if it was on until now."""
@@ -188,6 +188,31 @@ class Controller:
                 started.append(entity)
         if rules["banya"] and (states.get(settings["banya"]["pump"]) or {}).get("state") == "on" and "banya" not in started:
             started.append("banya")
+
+    def _by_hand(self, settings: dict[str, Any], states: States, ts: float) -> list[dict[str, str]]:
+        """Finds switches of the rooms that somebody else has just turned, also when the plan happens to agree:
+        otherwise the plan would undo it as soon as it changes its mind."""
+        orders, manual, seen = self.data["orders"], self.data["manual"], self.data["seen"]
+        hours, events = settings["control"]["manual_hours"], []
+        for room in settings["rooms"]:
+            for device in room["devices"]:
+                entity = device["entity"]
+                if not device["control"] or not entity.startswith("switch."):
+                    continue
+                state, before = (states.get(entity) or {}).get("state"), seen.pop(entity, None)
+                if state not in ("on", "off"):
+                    continue
+                seen[entity] = state
+                order = orders.get(entity)
+                if before in (None, state) or order and order["wish"] == ("включить" if state == "on" else "выключить") \
+                        or ts - self.data["kept"].get("released", {}).get(entity, 0) < RELEASED:
+                    continue
+                if manual.get(entity, 0) <= ts:
+                    events.append({"what": f"{room['name']}, {TITLES[device['kind']]}", "action": "не трогаем", "result": "изменено не HeatAI",
+                                   "reason": f"кто-то изменил сам, уступаем на {hours:g} ч"})
+                orders.pop(entity, None)
+                manual[entity] = ts + hours * 3600
+        return events
 
     def _with_test(self, wanted: list[Target], test: dict[str, Any], states: States) -> list[Target]:
         """The tested device is held on; everything else follows the plan."""
@@ -211,8 +236,14 @@ class Controller:
         send: list[Target] = []
         outage = plan["grid"] == "off"
         if outage and not self.data["outage"]:
-            manual.clear()  # saving the battery comes first
+            # Saving the battery comes first, but not before a person's word on what runs to the last anyway.
+            last = {d["entity"] for r in settings["rooms"] for d in r["devices"] if d["keep"]}
+            for entity in [e for e in manual if e not in last]:
+                del manual[entity]
+        if outage and plan["power"]["out"]:
+            manual.clear()
         self.data["outage"] = outage
+        events += self._by_hand(settings, states, ts)
         hp = settings["heat_pump"]
         mode = (states.get(hp["mode"]) or {}).get("state") if hp["mode"] else None
         if mode not in (None, "unknown", "unavailable", hp["eco_option"]) and hp["mode"] not in manual:
@@ -303,7 +334,7 @@ class Controller:
         What is switched off here is remembered, so that a late report of it is not taken for a person."""
         out = []
         electric = {*settings["boiler"]["switches"], *([settings["water"]["ten"]] if settings["water"]["ten"] else []),
-                    *(d["entity"] for r in settings["rooms"] for d in r["devices"] if d["kind"] in ("ac", "heater"))}
+                    *(d["entity"] for r in settings["rooms"] for d in r["devices"] if d["control"] and d["kind"] in ("ac", "heater"))}
         names = {e: "Котёл" for e in settings["boiler"]["switches"]}
         names[settings["water"]["ten"]] = "Горячая вода, ТЭН"
         names.update({d["entity"]: f"{r['name']}, {TITLES[d['kind']]}" for r in settings["rooms"] for d in r["devices"]})
