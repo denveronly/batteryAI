@@ -172,15 +172,25 @@ async def _apply_switch(ha: HomeAssistant, slot: int, entity_id: str, on: bool) 
 
 
 async def charge_all(
-    ha: HomeAssistant, opts: Options, state: dict[str, Any], soc: float | None = None
+    ha: HomeAssistant, opts: Options, state: dict[str, Any], soc: float | None = None,
+    slots: set[int] | None = None,
 ) -> list[dict[str, Any]]:
-    """Sets every program to the charge-all SOC (or soc) and turns on its grid-charge switch, if configured."""
+    """Sets every program to the charge-all SOC (or soc) and turns on its grid-charge switch, if configured.
+
+    slots (tariff-aware charge before an outage): only these programs, and their SOC is only
+    raised – a program that already holds more (e.g. the night ones) keeps its value."""
     actions = []
     for program in opts.deye_programs:
+        if slots is not None and program.slot not in slots:
+            continue
         if program.soc_entity:
             action: dict[str, Any] = {"slot": program.slot, "entity_id": program.soc_entity, "time": time.time()}
             try:
-                action.update(status="set", **await set_soc(ha, program.soc_entity, opts.charge_all_soc_percent if soc is None else soc))
+                current = to_float((await ha.fetch_state(program.soc_entity)).get("state")) if slots is not None else None
+                if current is not None and soc is not None and current >= soc:
+                    action.update(status="unchanged", value=current, suggested=soc)
+                else:
+                    action.update(status="set", **await set_soc(ha, program.soc_entity, opts.charge_all_soc_percent if soc is None else soc))
             except HAError as err:
                 action.update(status="error", error=str(err))
             actions.append(action)

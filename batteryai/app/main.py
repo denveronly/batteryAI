@@ -40,7 +40,7 @@ import claude_code_engine
 import openai_engine
 import backup
 from bill import BillRecorder, bill_report, reprice_month
-from collector import UNAVAILABLE, active_program, collect, has_data, outage_minutes, parse_hhmm, to_float, weather_details
+from collector import UNAVAILABLE, active_program, collect, has_data, outage_minutes, parse_hhmm, program_ranges, to_float, weather_details
 from config import DATA_DIR, BatteryBms, Options, SettingsError, load_settings, parse_settings, save_settings
 from db import READING_FIELDS, Database, accuracy_report, economy_report, monthly_summary
 from ha import HAError, HomeAssistant, container_env
@@ -50,6 +50,7 @@ PORT = int(os.environ.get("BATTERYAI_PORT", "8099"))
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_CHART_POINTS = 2500
 OUTAGE_RERUN_SECONDS = 30 * 60  # at most one extra prediction per 30 min when outages change
+OUTAGE_LATE_SECONDS = 30 * 60  # the grid may go this much later than scheduled
 REQUIRED_SENSORS = ("today_forecast", "tomorrow_forecast", "battery_soc", "load_power", "today_consumption")
 
 _LOGGER = logging.getLogger("batteryai")
@@ -209,7 +210,8 @@ class BatteryAI:
                 return
             outage_at = now + minutes * 60 if minutes is not None else None
             moved_on = minutes is not None and minutes > threshold and outage_at > running["outage_at"] + 1800
-            if moved_on or now > running["outage_at"] + 12 * 3600:
+            over = bool(running.get("outage_end")) and now > running["outage_end"]
+            if moved_on or over or now > running["outage_at"] + 12 * 3600:
                 await self.end_precharge(running)
             return
         if minutes is not None and minutes > 0:
@@ -226,6 +228,7 @@ class BatteryAI:
             return  # already charged for this outage (and stopped by hand)
         soc = self.opts.outage_precharge_soc_percent
         reason = f"An outage is expected in {minutes:.0f} minutes; all programs are set to {soc}% with grid charge on."
+        slots = None  # every program
         decision = await self.tariff_aware_plan(now, outage_at)
         if self.emergency_charge:
             reason = f"Emergency outages are on: tariffs are ignored and all programs are set to {soc}% with grid charge on (outage in {minutes:.0f} minutes)."
@@ -234,17 +237,33 @@ class BatteryAI:
                 return  # checked again every minute (the SOC may drop)
             soc = decision["target_soc"]
             reason = decision["reason"]
+            slots = self.programs_until(now, outage_at)
         previous_mode = self.control["mode"]
         socs = await control.read_socs(self.ha, self.opts) if previous_mode == "off" else {}
-        actions = await control.charge_all(self.ha, self.opts, self.control, soc)
+        actions = await control.charge_all(self.ha, self.opts, self.control, soc, slots)
         self.control.update(
             mode="charge_all", since=now, last_actions=actions, precharge_done_for=outage_at,
-            precharge={"outage_at": outage_at, "previous_mode": previous_mode, "socs": socs, "soc": soc, "started": now},
+            precharge={"outage_at": outage_at, "previous_mode": previous_mode, "socs": socs, "soc": soc, "started": now,
+                       "outage_end": decision["outage_end"] if decision else None,
+                       "slots": sorted(slots) if slots is not None else None},
         )
         control.save_state(self.control)
         at = datetime.fromtimestamp(outage_at, self.tz).strftime("%H:%M")
-        _LOGGER.info("Outage in %.0f minutes (%s): charging every program to %d%%: %s", minutes, at, soc, actions)
+        which = "every program" if slots is None else f"P{', P'.join(map(str, sorted(slots)))}"
+        _LOGGER.info("Outage in %.0f minutes (%s): charging %s to %d%%: %s", minutes, at, which, soc, actions)
         await self.notify_actions(actions, f"outage at {at}, charging to {soc}%", reason)
+
+    def programs_until(self, now: float, outage_at: float) -> set[int] | None:
+        """Programs in effect from now until the outage starts (plus OUTAGE_LATE_SECONDS, as
+        the grid may go a little later); None (every program) when their times are unknown.
+        Later programs keep the plan: raising them would recharge the battery from the grid
+        after the outage, whatever the tariff."""
+        programs = (self.last_snapshot or {}).get("deye_programs") or []
+        ranges = program_ranges(programs, self.opts.program_time_marks == "end")
+        slots = planning.slots_between(
+            ranges, datetime.fromtimestamp(now, self.tz), datetime.fromtimestamp(outage_at + OUTAGE_LATE_SECONDS, self.tz)
+        )
+        return set(slots) or None
 
     async def _check_emergency(self, now: float, running: dict[str, Any] | None) -> bool:
         """Emergency outages (emergency outage sensor on) with "Charge on emergency outages":

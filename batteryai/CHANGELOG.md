@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.83
+
+- **Charge before scheduled outages, Tariff-aware**: only the programs that run from now until
+  the outage starts are raised to what the outage needs, and a program that already holds more
+  keeps its SOC. Before, every program got the same SOC (e.g. 88 % on all six), so after the
+  outage the battery was recharged from the grid in the expensive tariff, and before a short
+  night outage the night programs could be lowered.
+- That charge also ends when the scheduled outage is over; AI auto-control then writes its
+  latest plan again.
+- Without Tariff-aware, and during emergency outages, every program is still set as before.
+
 ## 0.4.82
 
 - Settings → Cell balance: an **Enabled** tick next to the title too (like External charger and

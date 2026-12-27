@@ -575,7 +575,7 @@ def apply_pv_room(
     return changed
 
 
-def _slots_between(ranges: dict[int, tuple[int, int]], start: datetime, end: datetime) -> list[int]:
+def slots_between(ranges: dict[int, tuple[int, int]], start: datetime, end: datetime) -> list[int]:
     """Programs in effect at any moment from start to end (at most a day)."""
     slots: list[int] = []
     t = start
@@ -621,7 +621,7 @@ def apply_expected_outages(
         prepare_from = max(window.get("prepare_from", window["start"]), now_ts) - 60
         until = window.get("until", window["end"])
         span = f"{window['from']}–{window['to']}" + (f" (±{shift} h)" if shift else "")
-        for slot in _slots_between(ranges, datetime.fromtimestamp(prepare_from, tz), datetime.fromtimestamp(until, tz)):
+        for slot in slots_between(ranges, datetime.fromtimestamp(prepare_from, tz), datetime.fromtimestamp(until, tz)):
             program = by_slot.get(slot)
             if program is None:
                 continue
