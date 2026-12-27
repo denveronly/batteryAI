@@ -20,6 +20,7 @@ PEAK_S = 5 * 60
 LIMIT_REST = 15 * 60  # s what the limit has switched off stays off, so that it does not click
 WATER_BACK = 5.0  # the tank is heated again when it is this much below the goal
 FLOOR_OVER = 1.0  # floors store heat at night until the room is this much above its goal
+WARM_TOP = 28.0  # a floor warmed before the day tariff does not heat a room beyond this
 LIFT_MAX = 2.0  # how far above the goal a thermostat standing in another room may be raised
 BOILER_SPARE = 1.5  # extra room needed for a larger boiler stage
 BOILER_PAUSE = 15 * 60
@@ -110,6 +111,15 @@ def in_window(window: str, now: datetime) -> bool:
     start, end = ((int(p[:2]) * 60 + int(p[3:])) for p in window.split("-"))
     minute = now.hour * 60 + now.minute
     return start <= minute < end if start < end else minute >= start or minute < end
+
+
+def _before_day(settings: dict[str, Any], now: datetime) -> float:
+    """Minutes left of the night tariff; without end by day."""
+    window = settings["tariff"]["night"]
+    if not in_window(window, now):
+        return float("inf")
+    end = window.split("-")[1]
+    return (int(end[:2]) * 60 + int(end[3:]) - now.hour * 60 - now.minute) % 1440
 
 
 def _age_minutes(item: dict[str, Any], now: datetime) -> float:
@@ -485,6 +495,9 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
                     why = "тепловой насос выключен"
                 elif level >= 2 and not room["primary"]:
                     why = "бережём батарею"
+                elif device["warm_min"] and grid_on and _before_day(settings, now) <= device["warm_min"] and temperature < WARM_TOP \
+                        and (device["warm_below"] is None or outdoor is not None and outdoor < device["warm_below"]):
+                    want, why = True, "прогреваем пол перед дневным тарифом"
                 elif not demand and not room["critical"]:
                     pass
                 elif short and zone and zone not in served and waiting:

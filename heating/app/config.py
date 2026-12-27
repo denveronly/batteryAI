@@ -95,6 +95,7 @@ DEVICE: dict[str, Any] = {
     "outdoor_max": None,                     # only when it is this cold outside or colder
     "set_day": None, "set_night": None,      # setpoints of a floor or air conditioner
     "set_cold": None, "cold_below": None,    # the night setpoint when it is this cold outside
+    "warm_min": None, "warm_below": None,    # a water floor: min of heating before the day tariff, whatever the room; only when colder outside
 }
 
 
@@ -265,8 +266,9 @@ def validate(raw: Any) -> dict[str, Any]:
             device["window"] = str(device["window"] or "").replace(" ", "")
             if device["window"] and not WINDOW.match(device["window"]):
                 raise Invalid(f"{name}: часы работы нужны в виде 20:00-08:00")
-            for key in ("on_below", "off_above", "outdoor_max", "set_day", "set_night", "set_cold", "cold_below"):
+            for key in ("on_below", "off_above", "outdoor_max", "set_day", "set_night", "set_cold", "cold_below", "warm_below"):
                 device[key] = _number(device[key], f"{name}: температура", -40, 45, optional=True)
+            device["warm_min"] = _number(device["warm_min"], f"{name}: минуты прогрева", 0, 480, optional=True)
             if (device["on_below"] is None) != (device["off_above"] is None):
                 raise Invalid(f"{name}: нужны оба порога, включения и выключения")
             if device["on_below"] is not None and device["on_below"] >= device["off_above"]:

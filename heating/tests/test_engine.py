@@ -560,3 +560,15 @@ def test_a_floor_stopped_for_another_reason_goes_on_to_its_upper_threshold():
     memory.on["switch.kid"] = False  # something else stopped it for a while
     assert want(2, 22)
     assert not want(3, 24.5) and not want(4, 22)
+
+
+def test_a_water_floor_is_warmed_before_the_day_tariff():
+    s = settings(min_switch_min=0)
+    s["rooms"][0]["devices"][0].update(kind="water_floor", kw=0, on_below=20, off_above=24, warm_min=60, warm_below=10)
+    def floor(hour, minute, **kw):
+        return by_name(run(NIGHT.replace(hour=hour, minute=minute), s, **{"grid": 5000, "kid": 25, "bed": 23, "office": 23, "out": 2, **kw}))["Kid"]["devices"][0]
+    assert floor(6, 30)["want"] and floor(7, 29)["want"] and "перед дневным" in floor(7, 0)["reason"]
+    assert not floor(6, 29)["want"] and not floor(7, 30)["want"] and not floor(14, 0)["want"]
+    assert not floor(7, 0, out=11)["want"] and not floor(7, 0, up="off")["want"] and not floor(7, 0, kid=28.5)["want"]
+    s["rooms"][0]["devices"][0]["warm_min"] = None
+    assert not floor(7, 0)["want"]

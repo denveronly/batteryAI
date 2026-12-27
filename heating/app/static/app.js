@@ -376,10 +376,12 @@ const EXTRA = {
   set_day: [T`День, °`, "", T`Сколько держит днём и когда греть не нужно`],
   cold_below: [T`Холодная ночь Δ, °`, T`не задано`, T`Ночь считается холодной, если на улице столько градусов или меньше`],
   on_below: [T`Включать при, °`, T`по цели комнаты`], off_above: [T`Выключать при, °`, T`по цели комнаты`], outdoor_max: [T`Только если на улице не теплее, °`, T`при любой`],
+  warm_min: [T`Прогрев перед дневным тарифом, мин`, T`нет`, T`Последние минуты ночного тарифа пол греется при любой температуре комнаты`],
+  warm_below: [T`Прогрев, если на улице ниже, °`, T`при любой`],
 };
 // The temperatures that matter for this device. Another one is shown too once it is set; the rest wait in Settings.
 function temperatures(device) {
-  const main = !device.entity.startsWith("climate.") ? ["on_below", "off_above", "outdoor_max"]
+  const main = device.kind === "water_floor" ? ["on_below", "off_above", "warm_min", "warm_below"] : !device.entity.startsWith("climate.") ? ["on_below", "off_above", "outdoor_max"]
     : device.kind === "ac" ? ["set_night", "outdoor_max"] : ["set_night", "set_cold", "set_day", "cold_below"];
   return Object.keys(EXTRA).filter((key) => main.includes(key) || device[key] != null && device[key] !== "");
 }
@@ -463,7 +465,7 @@ function addRoom() {
 function roomConfig(room, redraw) {
   const devices = el("div");
   const draw = () => devices.replaceChildren(...room.devices.map((device, i) => {
-    const shown = temperatures(device), rest = Object.keys(EXTRA).filter((key) => !shown.includes(key));
+    const shown = temperatures(device), rest = Object.keys(EXTRA).filter((key) => !shown.includes(key) && !key.startsWith("warm_"));
     return el("fieldset", {}, el("legend", { textContent: KINDS[device.kind] }), el("div", { className: "fields" },
       choice(device, "kind", T`Что это`, KINDS), field(device, "entity", T`Чем включается`, E), field(device, "kw", T`Мощность, кВт`), field(device, "power", T`Счётчик мощности`, E),
       field(device, "window", T`Часы работы`, "text", T`ночной тариф`), flag(device, "control", T`Управлять`), flag(device, "learn", T`Брать измеренную мощность`),

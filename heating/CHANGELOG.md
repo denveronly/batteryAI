@@ -1,3 +1,7 @@
+## 0.14.0
+- A water floor may be warmed for the last minutes of the night tariff whatever the room temperature, when it is colder
+  outside than set. Not in an outage; off until it is set in the room's window
+
 ## 0.13.4
 - Waves of battery charging no longer switch floors and the heat pump's mode every few minutes: charging counts for
   15 more minutes, "not charged in time" for 30
