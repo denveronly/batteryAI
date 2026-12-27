@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.84
+
+- **Outages after midnight**: when tomorrow's schedule comes out and the next outage gets longer
+  (e.g. 23:30–00:00 becomes 23:30–02:30), a new prediction runs. Before, only a new start time
+  counted. A change during another prediction or within 30 minutes of the last extra one is no
+  longer lost; it is checked again at the next reading.
+- **A program that starts just before an outage no longer counts as charging for it.** With P6
+  from 23:25 and an outage at 23:30, the evening program was lowered to the minimum SOC because
+  "P6 will charge the battery" – in five minutes.
+- **The Tariff-aware charge before an outage starts early enough**: new setting *Grid charging
+  speed (% per hour)*, 12 by default. If the battery needs longer than *Charge before an
+  outage (minutes)*, the charge starts earlier. If the outage gets longer meanwhile, the SOC is raised.
+
 ## 0.4.83
 
 - **Charge before scheduled outages, Tariff-aware**: only the programs that run from now until

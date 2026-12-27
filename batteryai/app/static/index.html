@@ -586,6 +586,10 @@
           <label>Pre-outage SOC (%)
             <input type="number" name="outage_precharge_soc_percent" min="10" max="100" step="1">
           </label>
+          <label>Grid charging speed (% per hour)
+            <input type="number" name="grid_charge_percent_per_hour" min="1" max="100" step="1">
+            <span class="hint">How much SOC the grid adds in an hour while the house uses power too. The Tariff-aware charge before an outage starts earlier than the minutes above when it needs longer.</span>
+          </label>
         </div>
       </section>
 

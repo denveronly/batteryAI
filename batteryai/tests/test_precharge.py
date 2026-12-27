@@ -127,6 +127,61 @@ def test_advice_only_restores_the_values():
     assert app.control["mode"] == "off"
 
 
+def test_starts_early_enough_and_follows_a_longer_outage():
+    app, clock = house("19:30", soc=38)
+    app.opts.grid_charge_percent_per_hour = 8
+    assert check(app, 240, 0.5) == PLAN  # 23:30-00:00
+    clock.at("20:45")
+    assert check(app, 165, 3) == PLAN  # now 23:30-02:30: 16% to add takes 2 h, still time
+    clock.at("21:50")  # more than the 90 minutes, but less than the 2 h it needs
+    socs = check(app, 100, 3)
+    first = app.control["precharge"]["soc"]
+    assert first > 47 and socs[4] == first and socs[5] == 98, socs
+    clock.at("22:30")
+    app.last_snapshot["battery_soc"] = 45
+    socs = check(app, 60, 5)  # 23:30-04:30
+    assert socs[4] > first and socs[5] == 98, socs
+
+
+def outage_snapshot(start, hours):
+    return {"outages_state": "on", "outages_attrs": {
+        "scheduled_outage": True, "emergency_outages": False, "outage_starts": start, "outage_duration_minutes": hours * 60}}
+
+
+def test_a_longer_outage_runs_a_new_prediction():
+    app, clock = house("19:30", soc=38)
+    runs = []
+    app._last_outage_key, app._last_outage_run = None, 0
+    app._analysis_lock = asyncio.Lock()
+    app.opts.prediction_engine = "local_fast"
+    app.run_analysis = lambda trigger: trigger
+    app.spawn = runs.append
+    for start in ("2026-12-27T23:30+00:00", "2026-12-27T23:29+00:00", "2026-12-27T23:31+00:00"):
+        app._check_outage_change(outage_snapshot(start, 0.5))
+    assert runs == []  # the same outage
+    app._last_outage_run = clock.now - 60
+    app._check_outage_change(outage_snapshot("2026-12-27T23:30+00:00", 3))
+    assert runs == []  # too soon after another one ...
+    clock.at("20:15")
+    app._check_outage_change(outage_snapshot("2026-12-27T23:30+00:00", 3))
+    assert runs == ["outage"]  # ... but not forgotten
+
+
+def test_program_minutes_before_the_outage_is_no_charger():
+    app, clock = house("16:25", soc=60)
+    at = lambda h, m, d: datetime(2026, 12, d, h, m, tzinfo=timezone.utc).timestamp()  # noqa: E731
+    profile = [{"is_weekend": w, "hour": h, "load_power": 7000} for w in (0, 1) for h in range(24)]
+    snapshot = {"ts": clock.now, "deye_programs": app.last_snapshot["deye_programs"]}
+
+    def p5(window):
+        plan = {"deye_programs": [{"slot": i, "time": t, "soc_percent": 90, "grid_charge": True} for i, t in enumerate(TIMES, 1)]}
+        main.planning.apply_outage_cap(plan, app.opts, snapshot, [window], profile, timezone.utc)
+        return plan["deye_programs"][4]["soc_percent"]
+
+    assert p5((at(23, 30, 27), at(2, 30, 28))) == 65  # 3 h x 7 kW on 70 kWh above the 35% minimum
+    assert p5((at(4, 30, 28), at(6, 30, 28))) == 35  # P6 has five hours to charge for it
+
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
         if name.startswith("test_"):

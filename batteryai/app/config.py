@@ -224,6 +224,9 @@ class Options:
     grid_status_sensor: str = ""
     outage_precharge_minutes: int = 90
     outage_precharge_soc_percent: int = 100
+    # How fast the grid charges the battery: a charge for an outage starts early enough, and a
+    # program that starts just before an outage does not count as charging for it.
+    grid_charge_percent_per_hour: int = 12
     battery_capacity_kwh: float = 10.0
     # "claude" | "local_fast" (statistics + rules) | "local_llm" (Qwen2.5 3B in the add-on)
     prediction_engine: str = "claude"
@@ -485,6 +488,7 @@ def parse_settings(raw: dict[str, Any], current: Options | None = None) -> Optio
         notify_prefix=text("notify_prefix")[:40],
         outage_precharge_minutes=integer("outage_precharge_minutes", 5, 720),
         outage_precharge_soc_percent=integer("outage_precharge_soc_percent", 10, 100),
+        grid_charge_percent_per_hour=integer("grid_charge_percent_per_hour", 1, 100),
         deye_hv_interval_seconds=integer("deye_hv_interval_seconds", 30, 3600),
         hv_balance_amps=decimal("hv_balance_amps", 0, 100),
         hv_balance_start_soc=integer("hv_balance_start_soc", 50, 100),

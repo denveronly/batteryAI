@@ -213,12 +213,16 @@ class BatteryAI:
             over = bool(running.get("outage_end")) and now > running["outage_end"]
             if moved_on or over or now > running["outage_at"] + 12 * 3600:
                 await self.end_precharge(running)
+            elif minutes and running.get("slots") and abs(outage_at - running["outage_at"]) < 1800:
+                await self._extend_precharge(now, outage_at, running)
             return
         if minutes is not None and minutes > 0:
             await self.tariff_aware_plan(now, now + minutes * 60)  # shown on the dashboard
         else:
             self.outage_plan = None
-        if minutes is None or not self.control.get("precharge_enabled", True) or not 0 < minutes <= threshold:
+        if minutes is None or not self.control.get("precharge_enabled", True) or not minutes > 0:
+            return
+        if minutes > max(threshold, self.charge_minutes(self.outage_plan)):
             return
         if self.control["mode"] == "charge_all" or not any(p.soc_entity for p in self.opts.deye_programs):
             return
@@ -252,6 +256,26 @@ class BatteryAI:
         which = "every program" if slots is None else f"P{', P'.join(map(str, sorted(slots)))}"
         _LOGGER.info("Outage in %.0f minutes (%s): charging %s to %d%%: %s", minutes, at, which, soc, actions)
         await self.notify_actions(actions, f"outage at {at}, charging to {soc}%", reason)
+
+    def charge_minutes(self, decision: dict[str, Any] | None) -> float:
+        """How long the tariff-aware charge to what the outage needs takes from the grid."""
+        if not decision or not decision["charge"] or decision["soc"] is None:
+            return 0
+        return max(0.0, decision["target_soc"] - decision["soc"]) / self.opts.grid_charge_percent_per_hour * 60
+
+    async def _extend_precharge(self, now: float, outage_at: float, running: dict[str, Any]) -> None:
+        """The outage got longer while charging for it (e.g. tomorrow's schedule came out and it
+        goes on after midnight): charge to what it needs now."""
+        decision = await self.tariff_aware_plan(now, outage_at)
+        if decision is None or not decision["charge"] or decision["outage_end"] < running["outage_end"] + 900:
+            return
+        running["outage_end"] = decision["outage_end"]
+        if decision["target_soc"] > running["soc"]:
+            running["soc"] = decision["target_soc"]
+            actions = await control.charge_all(self.ha, self.opts, self.control, running["soc"], set(running["slots"]))
+            _LOGGER.info("The outage got longer: charging to %d%%: %s", running["soc"], actions)
+            await self.notify_actions(actions, f"the outage got longer, charging to {running['soc']}%", decision["reason"])
+        control.save_state(self.control)
 
     def programs_until(self, now: float, outage_at: float) -> set[int] | None:
         """Programs in effect from now until the outage starts (plus OUTAGE_LATE_SECONDS, as
@@ -602,16 +626,21 @@ class BatteryAI:
         if snapshot["outages_state"] is None:
             return
         attrs = snapshot["outages_attrs"] or {}
-        # The minutes count down every reading: compare the outage's start (10-minute steps),
-        # not the minutes, so only a new or moved outage counts as a change.
-        key = json.dumps(
-            [snapshot["outages_state"], attrs.get("emergency_outages"), (attrs.get("outage_starts") or "")[:15]]
-        )
-        previous, self._last_outage_key = self._last_outage_key, key
-        if previous is None or previous == key or not self.can_predict or self.analysis_running:
+        # The minutes count down every reading: compare the outage's start and length (nearest
+        # 10 minutes), not the minutes, so only a new, moved or longer outage counts as a change.
+        starts, length = attrs.get("outage_starts"), attrs.get("outage_duration_minutes")
+        start = round(datetime.fromisoformat(starts).timestamp() / 600) if starts else None
+        key = json.dumps([
+            snapshot["outages_state"], attrs.get("emergency_outages"), start,
+            round(length / 10) if starts and length else None,
+        ])
+        if self._last_outage_key is None:
+            self._last_outage_key = key
+        if self._last_outage_key == key or not self.can_predict:
             return
-        if time.time() - self._last_outage_run < OUTAGE_RERUN_SECONDS:
-            return
+        if self.analysis_running or time.time() - self._last_outage_run < OUTAGE_RERUN_SECONDS:
+            return  # not forgotten: checked again at the next reading
+        self._last_outage_key = key
         self._last_outage_run = time.time()
         _LOGGER.info("Outage information changed; running an extra prediction")
         self.spawn(self.run_analysis("outage"))
