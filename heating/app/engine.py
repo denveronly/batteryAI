@@ -24,6 +24,7 @@ LIFT_MAX = 2.0  # how far above the goal a thermostat standing in another room m
 BOILER_SPARE = 1.5  # extra room needed for a larger boiler stage
 BOILER_PAUSE = 15 * 60
 GRID_HOLD = 5 * 60
+PUMP_HOLD = 5 * 60  # s the last reading of the heat pump counts while it is out of the network
 RESTART_KW = 0.5  # extra room needed to switch something on that is off now
 
 
@@ -53,6 +54,10 @@ class Memory:
     turn: float | None = None  # since when the heat pump ought to be stopped, or started again
     base: list[tuple[float, float]] = field(default_factory=list)  # the house load without heating
     last_on: float = 0.0  # when the last electric device was allowed on
+    charge_ts: float = 0.0  # when the battery was last seen charging
+    full: bool = False  # charged, and not much used since
+    late_ts: float = 0.0  # when it was last too late to charge in time
+    hp_seen: tuple[float, bool, float | None] | None = None  # the heat pump: when, on, kW
     outage: bool = False
     shed: set[str] = field(default_factory=set)  # what the outage switched off and is not back yet
 
@@ -252,6 +257,11 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
     # --- Battery and outage: how far to cut, is the inverter busy charging
     hp_on = is_on(states, hp["switch"]) if hp["switch"] else None
     hp_kw = kilowatts(states, hp["power"])
+    if hp_on is not None:
+        memory.hp_seen = (ts, hp_on, hp_kw)
+    elif memory.hp_seen and 0 <= ts - memory.hp_seen[0] < PUMP_HOLD:
+        # Its Wi-Fi blinked. Without this its power would count as house load and switch everything else off.
+        hp_on, hp_kw = memory.hp_seen[1:]
     device_kw = sum(d["_now_kw"] for r in rooms for d in r["devices"])
     keep_kw = sum(d["kw"] for r in rooms for d in r["devices"] if d["keep"])
     if outage and not memory.outage and hp_on is False:
@@ -522,7 +532,7 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
             if want and grid_on and ts < memory.blocked.get(entity, 0):
                 blocked_now = True
                 want, why = False, "недавно не хватило места в лимите сети, ждём"
-            if want and grid_on:
+            if want and grid_on and device["kw"] > 0:  # a water floor takes nothing itself
                 blocked = budget.take(device["kw"], device["phase"], bool(device["running"]),
                                       inside=kind != "ac", now_kw=device["_now_kw"])
                 if blocked:

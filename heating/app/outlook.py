@@ -13,6 +13,7 @@ EASE = 1.4     # heating is raised again only when the battery would last this m
 LATE_MAX = 1.25  # h the grid may be late before the schedule is given up
 BASE_S = 30 * 60  # the house load is the median of this time: a kettle or a lagging meter must not decide
 STOP_S, START_S = 10 * 60, 30 * 60  # so long must it be needed before the heat pump is stopped, or started again
+CHARGE_HOLD, LATE_HOLD = 15 * 60, 30 * 60  # charging comes in waves: heating does not follow each of them
 BASE_KW = 1.0  # assumed house load without heating when it is not measured
 # What each step of saving leaves of the heating.
 LEVELS = ("обычный режим", "насос экономит", "насос экономит, греем только главные комнаты", "насос остановлен")
@@ -99,13 +100,21 @@ def outlook(settings: dict[str, Any], states: States, now: datetime, memory: Mem
         memory.level = level
     else:
         memory.level, memory.turn = 0, None
-    charging = not outage and soc is not None and soc < battery["charged"] and power is not None and power > 0.3
+    memory.full = soc is not None and soc >= battery["charged"] - (3 if memory.full else 0)
+    flowing = not outage and soc is not None and not memory.full and power is not None and power > 0.3
+    if outage or memory.full:
+        memory.charge_ts = 0.0
+    elif flowing:
+        memory.charge_ts = ts
+    charging = flowing or ts - memory.charge_ts < CHARGE_HOLD
     full_in = None
-    if charging and capacity:
+    if flowing and capacity:
         full_in = (100 - soc) / 100 * capacity / power
     # Once late, it takes a clear reserve to be in time again: help itself speeds the charging up.
     left = (following - now).total_seconds() / 3600 if following else None
-    late = memory.late = bool(full_in and left is not None and full_in > left * (0.8 if memory.late else 1))
+    if full_in and left is not None and full_in > left * (0.8 if memory.late else 1):
+        memory.late_ts = ts
+    late = memory.late = left is not None and charging and ts - memory.late_ts < LATE_HOLD
     return {
         "soc": soc, "power_kw": power, "base_kw": round(base, 2), "charging": charging, "late": late,
         "full_in_h": None if full_in is None else round(full_in, 1),

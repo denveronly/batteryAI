@@ -378,7 +378,42 @@ def test_boiler_helps_only_when_the_battery_will_not_be_full_in_time():
     memory = Memory()
     assert charge(50, 6000, out=8, kid=20, next_h=4, memory=memory)["power"]["late"]
     assert charge(50, 7000, out=8, kid=20, next_h=4, memory=memory)["power"]["late"]  # 3.6 h: faster thanks to the boiler
-    assert not charge(60, 8000, out=8, kid=20, next_h=4, memory=memory)["power"]["late"]
+    assert charge(60, 8000, out=8, kid=20, next_h=4, memory=memory)["power"]["late"]  # 2.5 h, but this may be a wave
+    later = NIGHT + timedelta(minutes=31)
+    assert not charge(60, 8000, now=later, out=8, kid=20, next_h=4, memory=memory)["power"]["late"]
+
+
+def test_waves_of_charging_do_not_switch_the_heating():
+    memory, modes = Memory(), []
+    for i in range(60):
+        now = NIGHT + timedelta(minutes=i)
+        result = charge(60, 9000 if i % 10 < 5 else 100, now=now, out=8, kid=20, next_h=2, memory=memory)
+        modes.append((result["heat_pump"]["want"], result["power"]["charging"]))
+    assert len(set(modes)) == 1
+    assert not charge(97, 5000, now=now, out=8, kid=20, memory=memory)["power"]["charging"]  # full
+    assert not charge(94, 5000, now=now, out=8, kid=20, memory=memory)["power"]["charging"]
+    assert charge(90, 5000, now=now, out=8, kid=20, memory=memory)["power"]["charging"]
+
+
+def test_a_blink_of_the_heat_pumps_network_switches_nothing_off():
+    s, memory = settings(), Memory()
+    def at(minutes, pump):
+        now = NIGHT + timedelta(minutes=minutes)
+        states = world(now, grid=27000, out=8, kid=20, bed=23, office=23)
+        states["sensor.hp"]["state"], states["switch.hp"]["state"] = ("8000", "on") if pump else ("unavailable", "unavailable")
+        states["switch.kid"]["state"] = "on"
+        return plan(s, states, now, memory)
+    before = by_name(at(0, True))["Kid"]["devices"][0]["want"]
+    blink = at(1, False)
+    assert before and by_name(blink)["Kid"]["devices"][0]["want"] and not blink["short"]
+    assert at(7, False)["short"]  # really gone
+
+
+def test_a_water_floor_is_not_stopped_by_the_grid_limit():
+    s = settings()
+    s["rooms"][0]["devices"][0].update(kind="water_floor", kw=0)
+    floor = [d for d in by_name(run(NIGHT, s, grid=50000, kid=20))["Kid"]["devices"] if d["kind"] == "water_floor"][0]
+    assert floor["want"], floor["reason"]
 
 
 def test_boiler_may_need_both_reasons():
