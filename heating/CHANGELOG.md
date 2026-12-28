@@ -1,3 +1,7 @@
+## 0.16.0
+- With the heat pump off, the water floor runs on while the collector is warm and stops when it has been below 30°
+  for 25 minutes. Needs the collector's sensor in Settings
+
 ## 0.15.0
 - A heat pump switched off by hand during an outage is started again when the grid is back. Switched off with the grid
   present, it stays off as before

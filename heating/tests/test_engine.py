@@ -572,3 +572,28 @@ def test_a_water_floor_is_warmed_before_the_day_tariff():
     assert not floor(7, 0, out=11)["want"] and not floor(7, 0, up="off")["want"] and not floor(7, 0, kid=28.5)["want"]
     s["rooms"][0]["devices"][0]["warm_min"] = None
     assert not floor(7, 0)["want"]
+
+
+def test_a_water_floor_stops_when_the_collector_is_cold():
+    s = settings(min_switch_min=0)
+    s["rooms"][0]["devices"][0].update(kind="water_floor", kw=0, on_below=25, off_above=26)
+    s["rooms"][0]["primary"] = True
+    s["heat_pump"]["collector"] = "sensor.collector"
+    memory = Memory()
+
+    def floor(minute, collector, hp="off", up="off", on="on", soc=60):
+        now = NIGHT + timedelta(minutes=minute)
+        states = world(now, up=up, soc=soc, kid=22)
+        for entity, value in {"switch.hp": hp, "switch.kid": on, "sensor.collector": collector}.items():
+            states[entity] = {**states["switch.hp"], "state": str(value)}
+        return by_name(plan(s, states, now, memory))["Kid"]["devices"][0]
+    assert floor(0, 40)["want"] and floor(60, 31)["want"]     # still warm
+    assert floor(61, 29)["want"] and floor(85, 28)["want"]    # cold, not for long
+    assert floor(86, 28)["stop"] and "остыла" in floor(86, 28)["reason"]
+    assert not floor(90, 31, on="off")["want"]                # a degree more does not start it again
+    assert floor(100, 25, hp="on", up="on", on="off")["want"]  # with the heat pump it runs at once
+    assert floor(101, 28)["want"] and floor(110, 33)["want"]
+    assert floor(111, 28)["want"] and floor(130, 28)["want"]  # counted anew
+    assert not floor(136, "unavailable")["want"]
+    s["heat_pump"]["collector"] = ""
+    assert floor(200, 20)["want"]                             # without the sensor as before

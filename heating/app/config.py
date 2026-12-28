@@ -28,7 +28,9 @@ DEFAULTS: dict[str, Any] = {
     "frost_below": -5.0,         # the heat pump alone is not enough below this
     "heat_pump": {"switch": "", "power": "", "max_kw": 8.0, "outlet": "", "setpoint": "", "lag": 7.0, "lag_min": 60,
                   "run_kw": 5.0, "eco_kw": 3.0, "mode": "", "eco_option": "ECO", "run_option": "Normal",
-                  "levels_kw": [5.0, 7.5]},  # the history shows less as economy, more as boost
+                  "levels_kw": [5.0, 7.5],  # the history shows less as economy, more as boost
+                  # With the pump switched off a water floor runs on until its water is this cold for so long.
+                  "collector": "", "collector_below": 30.0, "collector_min": 25},
     "wood": {"temp": "", "above": 40.0},  # a wood boiler that nobody switches: it works while it is this hot
     # stages_kw: the power of each stage; any combination may be on.
     "boiler": {"switches": [], "stage_switches": [], "power": "", "stages_kw": [8.0, 13.0], "night_below": -2.0, "by_day": False,
@@ -158,13 +160,15 @@ def validate(raw: Any) -> dict[str, Any]:
 
     s["outdoor"] = _entities(s["outdoor"], "Наружная температура")
     s["frost_below"] = _number(s["frost_below"], "Мороз ниже", -40, 20)
-    for key in ("switch", "power", "outlet", "setpoint"):
+    for key in ("switch", "power", "outlet", "setpoint", "collector"):
         hp[key] = _entity(hp[key], "Тепловой насос")
     hp["max_kw"] = _number(hp["max_kw"], "Мощность насоса", 0, 100)
     hp["lag"] = _number(hp["lag"], "Отставание подачи", 1, 40)
     hp["run_kw"] = _number(hp["run_kw"], "Обычная мощность насоса", 0.1, 100)
     hp["eco_kw"] = _number(hp["eco_kw"], "Мощность насоса в экономии", 0.1, 100)
     hp["lag_min"] = _number(hp["lag_min"], "Время отставания подачи", 0, 1440)
+    hp["collector_below"] = _number(hp["collector_below"], "Температура коллектора", 5, 60)
+    hp["collector_min"] = _number(hp["collector_min"], "Время холодного коллектора", 0, 1440)
     levels = hp["levels_kw"] if isinstance(hp["levels_kw"], list) else str(hp["levels_kw"] or "").replace(",", " ").split()
     hp["levels_kw"] = [_number(v, "Границы режимов насоса", 0.1, 100) for v in levels]
     if len(hp["levels_kw"]) != 2 or hp["levels_kw"][0] >= hp["levels_kw"][1]:

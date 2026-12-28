@@ -40,6 +40,8 @@ class Memory:
     cold: bool = False  # cold enough for the boiler
     late: bool = False  # the battery will not be full before the next outage
     lag_since: float | None = None
+    chill_since: float | None = None  # the heat pump is off and the floor's water is cold, since when
+    chilled: bool = False  # for long enough: circulating it is of no use
     boiler_kw: float = 0.0
     grid: str = "unknown"
     grid_ts: float = 0.0
@@ -307,6 +309,15 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
         memory.lag_since = ts
     # The flow is always behind for a while after a start or a defrost: only a lasting lag counts.
     lagging = behind and ts - memory.lag_since >= hp["lag_min"] * 60
+    if hp["collector"] and hp_on is False:
+        collector = number(states, hp["collector"])
+        if collector is None or collector < hp["collector_below"] + (5 if memory.chilled else 0):
+            memory.chill_since = memory.chill_since or ts
+            memory.chilled = memory.chilled or ts - memory.chill_since >= hp["collector_min"] * 60
+        else:
+            memory.chill_since, memory.chilled = None, False
+    elif hp_on is not False:
+        memory.chill_since, memory.chilled = None, False
     hp_dead = bool(hp["switch"]) and hp_on is None
     short = memory.short = frost or lagging or hp_dead
     if frost:
@@ -491,7 +502,10 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
             elif kind == "water_floor":
                 # Heated by the heat pump: any tariff, but it takes its turn like the thermostats.
                 protected = True
-                if pump and pump["want"] == "off":
+                collected = bool(hp["collector"]) and hp_on is False  # the water still in the circuit decides
+                if collected and memory.chilled:
+                    why = "тепловой насос выключен, вода в коллекторе остыла"
+                elif pump and pump["want"] == "off" and not (collected and device["running"] and not power["out"]):
                     why = "тепловой насос выключен"
                 elif level >= 2 and not room["primary"]:
                     why = "бережём батарею"
@@ -503,7 +517,7 @@ def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory
                 elif short and zone and zone not in served and waiting:
                     why = "ждёт очереди"
                 else:
-                    want, why = True, "греет тепловой насос"
+                    want, why = True, "отдаёт тепло, оставшееся в коллекторе" if collected else "греет тепловой насос"
             elif outage and device["keep"]:
                 protected = True
                 if power["out"]:
