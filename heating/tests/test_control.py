@@ -598,3 +598,33 @@ def test_our_own_switching_is_not_taken_for_a_person():
     h.set("sensor.kid", 20)
     h.minute(30)
     assert not h.controller.data["manual"] and ("switch.kid", "выключить") in h.sent
+
+
+def test_pump_switched_off_by_hand_in_an_outage_starts_when_the_grid_is_back():
+    def grid(h, on):
+        h.set("binary_sensor.grid", "on" if on else "off")
+        h.set("sensor.grid", "10000" if on else "unavailable")
+
+    for updated in (False, True):  # also when it was switched off before this version was installed
+        h = House(kid=20, out=8, soc=90)
+        h.minute(3)
+        grid(h, False)
+        h.minute(3)
+        h.set("switch.hp", "off")
+        h.minute(3)
+        if updated:
+            for key in ("pump_was", "pump_back"):
+                h.controller.data["kept"].pop(key, None)
+        h.controller = Controller(json.loads(json.dumps(h.controller.data)))
+        h.minute(60)
+        assert h.state("switch.hp") == "off"
+        grid(h, True)
+        h.minute(3)
+        assert h.state("switch.hp") == "on"
+        h.set("switch.hp", "off")  # with the grid: a person's choice, through an outage as well
+        h.minute(5)
+        grid(h, False)
+        h.minute(5)
+        grid(h, True)
+        h.minute(20)
+        assert h.state("switch.hp") == "off"

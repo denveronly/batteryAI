@@ -75,6 +75,15 @@ def targets(settings: dict[str, Any], plan: dict[str, Any], states: States, kept
             if running == "off" and kept.get("pump_gone") and kept.get("pump_ran"):
                 kept["pump_off"] = True
             kept.update(pump_gone=False, pump_ran=running == "on")
+        # Switched off by a person to save the battery: theirs until the grid is back, then ours to start.
+        if running in ("on", "off"):
+            if plan["grid"] == "off":
+                kept["pump_was"] = running == "on" or kept.get("pump_was", True)
+                kept["pump_back"] = running == "off" and not kept.get("pump_off") and kept["pump_was"]
+            elif plan["grid"] == "on":
+                if kept.pop("pump_back", False) and running == "off":
+                    kept["pump_off"] = True
+                kept["pump_was"] = running == "on"
         if pump["want"] == "off":
             if running == "on" or kept.get("pump_off"):
                 out.append(_switch("Тепловой насос", hp["switch"], False, states, pump["reason"]))
@@ -259,10 +268,14 @@ class Controller:
             wanted = self._with_test(wanted, test, states)
         kept["testing"] = test["entity"] if test and test["level"] is not None else None
         left_off = bool((plan["heat_pump"] or {}).get("left_off"))
-        if left_off:
+        back = bool(kept.get("pump_back"))
+        if left_off and back:
+            plan["warnings"].append("Тепловой насос выключен вручную. HeatAI включит его, когда вернётся сеть")
+        elif left_off:
             plan["warnings"].append("Тепловой насос выключен не HeatAI. Дом греть нечем: включите насос, если это не специально")
         if left_off and not kept.get("told_off"):
-            events.append({"what": "Тепловой насос", "action": "не трогаем", "reason": "его выключил не HeatAI, хотя сейчас он нужен", "result": "выключен вручную"})
+            events.append({"what": "Тепловой насос", "action": "не трогаем", "reason": "его выключили без света, включим, когда вернётся сеть" if back
+                           else "его выключил не HeatAI, хотя сейчас он нужен", "result": "выключен вручную"})
         kept["told_off"] = left_off
         started = kept.setdefault("started", [])
         pulses = settings["banya"]["pump"]

@@ -414,6 +414,8 @@ const EN = {
 "проверка: измеряем мощность": "test: measuring the power",
 "Тепловой насос выключен не HeatAI. Дом греть нечем: включите насос, если это не специально": "The heat pump was switched off, not by HeatAI. Nothing heats the house: switch the pump on unless this is on purpose",
 "HeatAI остановлен": "HeatAI stopped",
+"его выключили без света, включим, когда вернётся сеть": "switched off during the outage, will start when the grid is back",
+"Тепловой насос выключен вручную. HeatAI включит его, когда вернётся сеть": "The heat pump was switched off by hand. HeatAI will start it when the grid is back",
 "его выключил не HeatAI, хотя сейчас он нужен": "it was switched off, not by HeatAI, though it is needed now",
 "выключен вручную": "switched off by hand",
 "Пол": "Floor",

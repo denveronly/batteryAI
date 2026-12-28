@@ -1,3 +1,7 @@
+## 0.15.0
+- A heat pump switched off by hand during an outage is started again when the grid is back. Switched off with the grid
+  present, it stays off as before
+
 ## 0.14.1
 - A heater switched by hand is left alone for the set hours also when the plan agreed with it at that moment. Before, it
   was switched off as soon as the room reached its goal
