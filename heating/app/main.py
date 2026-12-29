@@ -287,13 +287,13 @@ class App:
     async def drive_car(self) -> None:
         settings = self.store.settings
         rules, grid = settings["charger"], settings["grid"]
-        names = {"a": rules["current"], "kw": rules["power"], "v": grid[f"volts_{rules['phase']}"], "total": grid["power"],
+        names = {"a": rules["current"], "kw": rules["power"], "v": grid[f"volts_{rules['phase']}"], "own_v": rules["volts"], "total": grid["power"],
                  "phase_a": grid[f"amps_{rules['phase']}"]}
         items = await asyncio.gather(*(self.ha.state(e) for e in names.values() if e))
         states = {item["entity_id"]: item for item in items if item}
         self.states.update(states)  # the panel shows what the decision was made on
         now = datetime.now(timezone.utc)
-        volts = None if _stale(states.get(names["v"]), now) else number(states, names["v"])
+        volts = _lowest(states, (names["v"], names["own_v"]), now)
         squeezed = bool(self.result) and any(not d["want"] and "лимит" in d["reason"] for r in self.result["rooms"] for d in r["devices"])
         before = number(states, names["a"])
         order, why = self.car.step(rules, before, volts, kilowatts(states, names["kw"]) if names["kw"] else None,
@@ -344,6 +344,7 @@ class App:
         if not rules["current"]:
             return None
         return {"amps": number(self.states, rules["current"]), "kw": kilowatts(self.states, rules["power"]) if rules["power"] else None,
+                "volts": number(self.states, rules["volts"]) if rules["volts"] else None,
                 "phase": rules["phase"].upper(), "min_a": rules["min_a"], "max_a": rules["max_a"], "low_v": rules["low_v"],
                 "ruled": self.car_ruled(), "reason": self.car_reason}
 
@@ -563,6 +564,12 @@ async def ingress_only(request: web.Request, handler):
     response = await handler(request)
     response.headers["Cache-Control"] = "no-cache"
     return response
+
+
+def _lowest(states: dict[str, dict[str, Any]], entities: tuple[str, ...], now: datetime) -> float | None:
+    """The lower of the fresh voltages: the charger's own meter answers faster and sees the loss in its cable too."""
+    seen = [number(states, e) for e in entities if e and not _stale(states.get(e), now)]
+    return min((v for v in seen if v is not None and v > 100), default=None)  # an idle charger may report 0
 
 
 def _stale(item: dict[str, Any] | None, now: datetime) -> bool:

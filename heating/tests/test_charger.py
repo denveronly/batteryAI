@@ -113,3 +113,19 @@ def test_a_slow_sag_is_answered_little_by_little_and_180_as_shown_drops_to_20():
     assert max(steps) == 2 and min(line.lows[-120:]) > 180.5 and line.amps < 30
     car = Charger()
     assert car.step(RULES, 32.0, 180.4, 6.0, 20.0, 38.0, False, 1e6)[0] == 20
+
+
+def test_the_lower_of_the_two_fresh_voltages_rules(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from main import _lowest
+    now = datetime.now(timezone.utc)
+
+    def at(phase, own, own_age=2):
+        states = {"sensor.b": {"state": str(phase), "last_reported": now.isoformat()},
+                  "sensor.car": {"state": str(own), "last_reported": (now - timedelta(seconds=own_age)).isoformat()}}
+        return _lowest(states, ("sensor.b", "sensor.car"), now)
+
+    assert at(183, 180) == 180 and at(178, 181) == 178
+    assert at(183, 0) == 183 and at(183, "unavailable") == 183 and at(183, 170, 900) == 183  # idle, lost, old
+    assert at("unavailable", 181) == 181 and at("unavailable", "unavailable") is None

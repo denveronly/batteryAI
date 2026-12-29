@@ -70,7 +70,7 @@ DEFAULTS: dict[str, Any] = {
               "tank_hot": 78.0, "tank_min": 40.0,  # a tank this hot gives its heat away for so many minutes
               "tank_evening": "18:00", "tank_evening_from": 75.0},
     # A car charger with an adjustable current. The current follows the voltage of its phase and the grid limit.
-    "charger": {"current": "", "power": "", "phase": "b", "min_a": 16.0, "max_a": 32.0, "mid_a": 20.0, "rise_a": 2.0,
+    "charger": {"current": "", "power": "", "volts": "", "phase": "b", "min_a": 16.0, "max_a": 32.0, "mid_a": 20.0, "rise_a": 2.0,
                 "low_v": 175.0, "spare_v": 5.0, "back_v": 3.0},
     # Nothing is ever switched while enabled is false, except for the emergency cut-off of the hot water.
     "control": {"enabled": False, "thermostats": True, "heat_pump": True, "boiler": False, "banya": False, "water": False, "charger": False, "pumps": False, "manual_hours": 2.0},
@@ -230,7 +230,7 @@ def validate(raw: Any) -> dict[str, Any]:
     for key, low, high in (("motion_min", 1, 120), ("tank_min", 1, 240), ("tank_off", 30, 90), ("tank_hot", 40, 95), ("tank_evening_from", 30, 95)):
         pumps[key] = _number(pumps[key], "Насосы горячей воды", low, high)
     car = s["charger"]
-    for key in ("current", "power"):
+    for key in ("current", "power", "volts"):
         car[key] = _entity(car[key], "Зарядка машины")
     if car["phase"] not in ("a", "b", "c"):
         raise Invalid("Зарядка машины: фаза a, b или c")

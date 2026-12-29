@@ -126,7 +126,7 @@ function electric() {
   return [...(data.phases || []).map((r) => fact("phase", T`Фаза ${r.name}`, r.volts == null ? T`нет данных` : T`${Math.round(r.volts)} В`,
     [r.amps != null && T`${r.amps.toFixed(1)} А`, r.kw != null && kw(r.kw)].filter(Boolean).join(", "), Boolean(car && car.phase === r.name && r.volts != null && r.volts < car.low_v))),
     car && fact("car", T`Зарядка машины`, car.amps == null ? T`нет связи` : T`${car.amps} А`,
-      `${car.kw != null ? `${kw(car.kw)}. ` : ""}${car.ruled ? T`От ${car.min_a} до ${car.max_a} А, фаза ${car.phase} не ниже ${car.low_v} В. ${capital(car.reason)}` : T`HeatAI током не управляет`}`, car.kw > 0.3)];
+      `${[car.kw != null && kw(car.kw), car.volts > 100 && T`${Math.round(car.volts)} В на зарядке`].filter(Boolean).map((x) => `${x}. `).join("")}${car.ruled ? T`От ${car.min_a} до ${car.max_a} А, фаза ${car.phase} не ниже ${car.low_v} В. ${capital(car.reason)}` : T`HeatAI током не управляет`}`, car.kw > 0.3)];
 }
 function system(p) {
   const limit = p.limit_kw, top = limit || Math.max(p.grid_kw || 0, p.planned_kw || 0, 10);
@@ -537,7 +537,7 @@ const GENERAL = [
   [T`Электрокотёл`, "boiler", [["switches", T`Выключатели, через запятую`, E], ["stage_switches", T`Выключатели ступеней по порядку`, E], ["power", T`Мощность`, E], ["stages_kw", T`Мощность ступеней, кВт, через запятую`], ["night_below", T`Подключать ночью, если на улице холоднее, °`], ["need_both", T`Нужно и то и другое: холодно и батарея не успевает`, YES], ["by_day", T`Днём, если комната холоднее минимума`, YES]]],
   [T`Насосы горячей воды`, "pumps", [["circulation", T`Насос рециркуляции`, E], ["circulation_times", T`Рециркуляция, часы через запятую`, "text"], ["motion", T`Датчик движения в ванной`, E], ["motion_weekdays", T`По движению в будни, часы`, "text"], ["motion_weekend", T`По движению в выходные, часы`, "text"], ["motion_min", T`После движения работать, мин`],
     ["tank", T`Насос бака`, E], ["tank_off", T`Насос бака выключать, когда бак нагрет до, °`], ["tank_hot", T`Насос бака включать, если бак горячее, °`], ["tank_min", T`и работать, мин`], ["tank_evening", T`Вечером проверять бак в`, "text"], ["tank_evening_from", T`и включать насос, если бак горячее, °`]]],
-  [T`Зарядка машины`, "charger", [["current", T`Ток зарядки`, E], ["power", T`Мощность`, E], ["phase", T`Фаза a, b или c`, "text"], ["min_a", T`Ток от, А`], ["max_a", T`Ток до, А`], ["low_v", T`Фаза не ниже, В`], ["spare_v", T`Начинать снижать раньше на, В`], ["mid_a", T`Сначала снижать до, А`], ["rise_a", T`Прибавлять в минуту, А`], ["back_v", T`Запас, чтобы прибавлять, В`]]],
+  [T`Зарядка машины`, "charger", [["current", T`Ток зарядки`, E], ["power", T`Мощность`, E], ["volts", T`Напряжение на зарядке`, E], ["phase", T`Фаза a, b или c`, "text"], ["min_a", T`Ток от, А`], ["max_a", T`Ток до, А`], ["low_v", T`Фаза не ниже, В`], ["spare_v", T`Начинать снижать раньше на, В`], ["mid_a", T`Сначала снижать до, А`], ["rise_a", T`Прибавлять в минуту, А`], ["back_v", T`Запас, чтобы прибавлять, В`]]],
   [T`Дровяной котёл`, "wood", [["temp", T`Температура котла`, E], ["above", T`Работает, если теплее, °`]]],
   [T`Чем управлять`, "control", [["thermostats", T`Термостаты`, YES], ["heat_pump", T`Тепловой насос`, YES], ["boiler", T`Электрокотёл`, YES], ["banya", T`Насос бани`, YES], ["water", T`ТЭН горячей воды`, YES], ["charger", T`Ток зарядки машины`, YES], ["pumps", T`Насосы горячей воды`, YES],
     ["manual_hours", T`Ручные изменения не трогать, ч`]]],

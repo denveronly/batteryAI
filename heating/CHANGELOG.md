@@ -1,3 +1,7 @@
+## 0.23.2
+- Car charging goes by the lower of two voltages, the phase's and the charger's own (Settings, car charging): the second
+  answers within seconds and is 2-3 V lower under load
+
 ## 0.23.1
 - Car charging: from 182 V down the current is lowered by 2 A at a time, so that the drop to 20 A at 180 V is rarer. The
   drop comes at what the panel shows as 180 V, also at 180.4 V
