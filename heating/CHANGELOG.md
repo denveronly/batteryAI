@@ -1,3 +1,7 @@
+## 0.18.0
+- Each device says whether it runs behind the inverter (Settings, rooms)
+- A device that HeatAI does not control is shown as it is, and its power is counted in the limit
+
 ## 0.17.1
 - An outage or the battery's charge never switches the electric boiler: it is wired to the grid and stops by itself
 - Switched on by hand it runs until it is switched off by hand or the grid limit is passed for a minute, not for 2 hours

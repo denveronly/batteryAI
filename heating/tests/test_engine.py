@@ -597,3 +597,19 @@ def test_a_water_floor_stops_when_the_collector_is_cold():
     assert not floor(136, "unavailable")["want"]
     s["heat_pump"]["collector"] = ""
     assert floor(200, 20)["want"]                             # without the sensor as before
+
+
+def test_an_air_conditioner_behind_the_inverter():
+    def ac(control=True, **device):
+        s = settings(rooms=[room("Kid", 1, primary=True, devices=[{"entity": "climate.ac", "kind": "ac", "kw": 1.5, "control": control, **device}])])
+        s["battery"]["power"] = "sensor.flow"
+        states = world(NIGHT, soc=50, kid=20)
+        states["sensor.flow"] = {**states["sensor.hp"], "state": "5000"}
+        states["climate.ac"] = {**states["switch.kid"], "state": "heat"}
+        return plan(s, states, NIGHT, Memory())
+    device = lambda result: result["rooms"][0]["devices"][0]  # noqa: E731
+    assert device(ac())["want"] and not device(ac())["inverter"]
+    assert not device(ac(inverter=True))["want"]  # the battery charges first
+    ours, theirs = ac(), ac(control=False, inverter=True)
+    assert device(theirs)["want"] and "только учитывает" in device(theirs)["reason"]
+    assert theirs["planned_kw"] == ours["planned_kw"]

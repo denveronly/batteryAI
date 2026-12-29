@@ -94,7 +94,7 @@ class Learner:
             return False
         if any(r["on"] != first for r in rows[:BEFORE]) or any(r["on"] != last for r in rows[BEFORE:]):
             return False  # not at the expected moment, or something else was switched in between
-        channel = "outside" if device["kind"] == "ac" else "inside"
+        channel = "inside" if device["inverter"] else "outside"
         before, after = [r[channel] for r in rows[:BEFORE]], [r[channel] for r in rows[-AFTER:]]
         if None in before or None in after or max(before) - min(before) > STEADY or max(after) - min(after) > STEADY:
             return False

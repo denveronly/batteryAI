@@ -91,6 +91,7 @@ DEVICE: dict[str, Any] = {
     "entity": "", "kind": "heater", "kw": 1.0, "power": "", "phase": "",
     "control": True,                         # false: only shown, never switched
     "learn": True,                           # false: the typed power is used, not the measured one
+    "inverter": None,                        # behind the inverter; not said: all but air conditioners
     "keep": False,                           # runs on battery to the last during an outage
     "window": "",                            # allowed hours; empty = the night tariff
     "on_below": None, "off_above": None,     # own room temperature thresholds instead of the room's goal
@@ -267,6 +268,7 @@ def validate(raw: Any) -> dict[str, Any]:
                 raise Invalid(f"{name}: фаза a, b, c или пусто")
             device["learn"] = _flag(device["learn"])
             device["keep"], device["control"] = _flag(device["keep"]), _flag(device["control"])
+            device["inverter"] = device["kind"] != "ac" if device["inverter"] in (None, "") else _flag(device["inverter"])
             device["window"] = str(device["window"] or "").replace(" ", "")
             if device["window"] and not WINDOW.match(device["window"]):
                 raise Invalid(f"{name}: часы работы нужны в виде 20:00-08:00")

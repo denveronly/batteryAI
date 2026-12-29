@@ -303,7 +303,7 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
     elif memory.hp_seen and 0 <= ts - memory.hp_seen[0] < PUMP_HOLD:
         # Its Wi-Fi blinked. Without this its power would count as house load and switch everything else off.
         hp_on, hp_kw = memory.hp_seen[1:]
-    device_kw = sum(d["_now_kw"] for r in rooms for d in r["devices"])
+    device_kw = sum(d["_now_kw"] for r in rooms for d in r["devices"] if d["inverter"])
     keep_kw = sum(d["kw"] for r in rooms for d in r["devices"] if d["keep"])
     if outage and not memory.outage and hp_on is False:
         memory.level = 3  # stopped before a restart, most likely by us
@@ -511,6 +511,13 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
         heating = 0  # electric sources already chosen for this room
         for device in room["devices"]:
             kind, entity, before = device["kind"], device["entity"], memory.on.get(device["entity"])
+            if not device["control"]:  # shown as it is, and its power is counted
+                on = bool(device["running"])
+                if on and grid_on and kind != "water_floor":
+                    budget.take(device["_now_kw"], device["phase"], True, force=True, inside=device["inverter"], now_kw=device["_now_kw"])
+                heating += on and kind != "water_floor"
+                device.update(want=on, reason="включаете вы, HeatAI только учитывает", setpoint=None, stop=False)
+                continue
             demand, night_floor = room["demand"], False
             comfort = room["goal"] > room["minimum"] or room["occupied"]
             if temperature is not None and comfort:
@@ -562,7 +569,7 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
                 why = "не его часы" if device["window"] else "дневной тариф, минимум есть"
             elif device["outdoor_max"] is not None and (outdoor is None or outdoor > device["outdoor_max"]):
                 why = f"на улице теплее {device['outdoor_max']:g}°"
-            elif charging and not device["keep"] and kind != "ac":  # air conditioners are not behind the inverter
+            elif charging and not device["keep"] and device["inverter"]:
                 why = "сначала заряжаем батарею"
             elif extra and not primary_warm:
                 why = "сначала " + ", ".join(r["name"] for r in primary if r["demand"])
@@ -593,7 +600,7 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
                 want, why = False, "недавно не хватило места в лимите сети, ждём"
             if want and grid_on and kind != "water_floor":  # its switch is only a small circulation pump
                 blocked = budget.take(device["kw"], device["phase"], bool(device["running"]),
-                                      inside=kind != "ac", now_kw=device["_now_kw"])
+                                      inside=device["inverter"], now_kw=device["_now_kw"])
                 if blocked:
                     blocked_now = True
                     want, why = False, blocked
