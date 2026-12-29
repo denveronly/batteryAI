@@ -375,7 +375,7 @@ def test_charging_gives_way_to_what_is_behind_the_inverter():
 
 def tank(now, temp, **kw):
     h = House(now=now, kid=23, bed=23, office=23, out=8, soc=kw.pop("soc", 97), **kw)
-    h.settings["water"].update(ten="switch.ten", temp="sensor.tank", kw=1.8, max=65, pv="sensor.pv", inverter="sensor.inv")
+    h.settings["water"].update(ten="switch.ten", temp="sensor.tank", kw=1.8, max=65, night_below=60, pv="sensor.pv", inverter="sensor.inv")
     h.settings["control"]["water"] = True
     h.states["switch.ten"] = {"state": "off", "attributes": {}}
     for entity, value in (("sensor.tank", temp), ("sensor.pv", 0), ("sensor.inv", 1000)):
@@ -763,3 +763,22 @@ def test_an_air_conditioner_heats_quietly_and_only_when_needed():
     h.set("binary_sensor.grid", "off")
     minutes(6)
     assert ac["state"] == "off"
+
+
+def test_the_tank_waits_until_it_is_cool_and_the_battery_is_charged():
+    h = tank(NIGHT, 57)
+    h.settings["water"]["night_below"] = 45
+    h.minute(5)
+    assert h.state("switch.ten") == "off"      # enough for a shower
+    h.set("sensor.tank", 45)
+    h.set("sensor.soc", 40)
+    h.settings["battery"]["power"] = "sensor.bat"
+    h.set("sensor.bat", 6000)
+    h.minute(5)
+    assert h.state("switch.ten") == "off"      # the battery first
+    h.now = NIGHT.replace(hour=5, minute=5)    # the last hours of the night tariff
+    h.minute(5)
+    assert h.state("switch.ten") == "on"
+    h.set("sensor.tank", 57)
+    h.minute(5)
+    assert h.state("switch.ten") == "on"       # once started, up to the goal

@@ -19,6 +19,7 @@ QUIET_H, FROZEN_H = 4, 24  # h a room sensor may show the same value: then a not
 HEATER_PROOF_H, HEATER_MAX_H, HEATER_REST = 1.5, 4, 30 * 60
 PEAK_S = 5 * 60
 LIMIT_REST = 15 * 60  # s what the limit has switched off stays off, so that it does not click
+WATER_LAST = 150  # min of the night tariff left when the tank no longer waits for the battery
 WATER_BACK = 5.0  # the tank is heated again when it is this much below the goal
 FLOOR_OVER = 1.0  # floors store heat at night until the room is this much above its goal
 WARM_TOP = 28.0  # a floor warmed before the day tariff does not heat a room beyond this
@@ -689,7 +690,7 @@ def _water(settings: dict[str, Any], states: States, now: datetime, memory: Memo
 
     mode, goal, start = "", rules["max"], rules["max"] - WATER_BACK
     if inside("night"):
-        mode = "ночной нагрев"
+        mode, start = "ночной нагрев", min(start, rules["night_below"])
     elif inside("sun") and pv is not None and pv >= rules["sun_kw"] * (0.7 if was == "греем от солнца" else 1) and soc is not None and soc >= rules["sun_soc"]:
         mode = "греем от солнца"
     elif inside("evening"):
@@ -707,6 +708,8 @@ def _water(settings: dict[str, Any], states: States, now: datetime, memory: Memo
         out["reason"] = f"{mode}: воды хватает, включим при {start:g}°"
     elif power["late"]:
         out["reason"] = "сначала заряжаем батарею, до отключения мало времени"
+    elif power["charging"] and mode == "ночной нагрев" and _before_day(settings, now) > WATER_LAST:
+        out["reason"] = "сначала заряжаем батарею"
     elif load is not None and load > rules["inverter_kw"] + (rules["kw"] if running else 0):
         out["reason"] = f"инвертор загружен: {load:.1f} кВт"
     else:

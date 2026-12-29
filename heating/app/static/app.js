@@ -643,7 +643,7 @@ const waterForm = el("div");
 async function openWater() {
   try { await loadSettings(); } catch { showError(T`Настройки не загрузились.`); return; }
   const draft = structuredClone(form), w = draft.water, note = el("span", { className: "muted", role: "status" });
-  waterForm.replaceChildren(el("div", { className: "steppers" }, stepper(w, "max", T`Греть бак до`, 1, 30, 75, deg), stepper(w, "evening_below", T`Вечером включать при`, 1, 10, 70, deg), stepper(w, "evening_to", T`Вечером греть до`, 1, 10, 75, deg)),
+  waterForm.replaceChildren(el("div", { className: "steppers" }, stepper(w, "max", T`Греть бак до`, 1, 30, 75, deg), stepper(w, "night_below", T`Ночью включать при`, 1, 10, 75, deg), stepper(w, "evening_below", T`Вечером включать при`, 1, 10, 70, deg), stepper(w, "evening_to", T`Вечером греть до`, 1, 10, 75, deg)),
     el("div", { className: "fields times" }, field(w, "night", T`Ночной нагрев, часы`, "text"), field(w, "evening", T`Вечерний догрев, часы (пусто = не греть)`, "text"), field(w, "sun", T`От солнца, часы (пусто = не греть)`, "text"), field(w, "sun_kw", T`От солнца, если панели дают от, кВт`), field(w, "sun_soc", T`и батарея заряжена от, %`),
       flag(draft.control, "water", T`ТЭНом управляет HeatAI`)),
     el("div", { className: "actions" }, el("button", { type: "button", className: "primary", textContent: T`Сохранить`, onclick: async () => { if (await save(draft, note)) { await openWater(); } } }), note));

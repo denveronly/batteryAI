@@ -381,6 +381,7 @@ const EN = {
 "термостат": "thermostat",
 "температура": "temperature",
 "Лимит сети": "Grid limit",
+"Ночью включать при": "At night switch on at",
 "Только когда насос не справляется": "Only when the heat pump cannot cope",
 "Скорость вентилятора": "Fan speed",
 "не менять": "leave as it is",

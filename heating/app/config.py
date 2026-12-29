@@ -54,6 +54,7 @@ DEFAULTS: dict[str, Any] = {
         "ten": "", "temp": "", "power": "", "kw": 2.0,
         "max": 65.0,                 # heat up to this
         "night": "23:30-07:30",      # heat to the full
+        "night_below": 45.0,         # but only when the tank is this cold: warmer is enough for a shower
         "evening": "18:00-20:30", "evening_below": 38.0, "evening_to": 45.0,  # a top-up when the tank is nearly cold
         "sun": "09:00-15:00", "pv": "", "sun_kw": 4.0, "sun_soc": 90.0,       # from the sun's surplus
         "inverter": "", "inverter_kw": 3.8,  # load of the inverter the element hangs on: start only below this
@@ -193,7 +194,7 @@ def validate(raw: Any) -> dict[str, Any]:
         water[key] = str(water[key] or "").replace(" ", "")
         if water[key] and not WINDOW.match(water[key]):
             raise Invalid("Горячая вода: часы нужны в виде 23:30-07:30")
-    for key, low, high in (("kw", 0.1, 30), ("max", 30, 75), ("evening_below", 10, 70), ("evening_to", 10, 75),
+    for key, low, high in (("kw", 0.1, 30), ("max", 30, 75), ("night_below", 10, 75), ("evening_below", 10, 70), ("evening_to", 10, 75),
                            ("sun_kw", 0, 100), ("sun_soc", 0, 100), ("inverter_kw", 0, 100)):
         water[key] = _number(water[key], "Горячая вода", low, high)
     if water["evening_below"] >= water["evening_to"]:
