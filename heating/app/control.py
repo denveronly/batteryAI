@@ -22,6 +22,8 @@ RETRY_AFTER = 15 * 60
 SETTLE = 90        # s a device may take to report the new state
 RELEASED = 5 * 60  # after a stop: how long our own switching off may still be reported
 RESTART = 10 * 60  # a stop no longer than this is an update: the pump mode ordered before it still counts
+OVER_S = 50  # s above the limit before a boiler switched on by hand goes: electric heaters go first
+BOILER_REST = 30 * 60  # and so long it is not started again
 PUMP_PAUSE = 5 * 60  # the compressor is not switched on or off more often
 
 
@@ -98,7 +100,8 @@ def targets(settings: dict[str, Any], plan: dict[str, Any], states: States, kept
                                   [("select", "select_option", {"entity_id": hp["mode"], "option": wanted})], pump["reason"]))
 
     boiler, wish = settings["boiler"], plan["boiler"]
-    if rules["boiler"] and wish:
+    # Without the grid it is dead anyway and takes nothing from the battery: its relay stays as it is.
+    if rules["boiler"] and wish and plan["grid"] == "on":
         running = any((states.get(e) or {}).get("state") == "on" for e in boiler["switches"])
         choosing = bool(wish["kw"]) and (not running or kept.get("boiler_stages") != wish["stages"])
         ready = True
@@ -188,8 +191,7 @@ class Controller:
         """Control has just been switched on: heat left on by whatever ruled before is ours to switch off."""
         started = self.data["kept"].setdefault("started", [])
         rules = settings["control"]
-        heat = {*(settings["boiler"]["switches"] if rules["boiler"] else []),
-                *(d["entity"] for r in settings["rooms"] for d in r["devices"] if d["control"] and d["kind"] in ("ac", "heater"))}
+        heat = {*(d["entity"] for r in settings["rooms"] for d in r["devices"] if d["control"] and d["kind"] in ("ac", "heater"))}
         if rules["water"]:
             heat.add(settings["water"]["ten"])
         for entity in sorted(heat):
@@ -222,6 +224,50 @@ class Controller:
                 orders.pop(entity, None)
                 manual[entity] = ts + hours * 3600
         return events
+
+    def _boiler_by_hand(self, settings: dict[str, Any], plan: dict[str, Any], states: States, ts: float,
+                        wanted: list[Target]) -> tuple[list[Target], list[dict[str, str]]]:
+        """An electric boiler that a person has switched on runs until they switch it off or the limit is passed."""
+        rules, orders, manual, kept = settings["boiler"], self.data["orders"], self.data["manual"], self.data["kept"]
+        if not settings["control"]["boiler"]:
+            return wanted, []
+        known, events = kept.setdefault("boiler", {}), []
+        for entity in rules["switches"]:
+            state, past = (states.get(entity) or {}).get("state"), known.get(entity)
+            if state not in ("on", "off"):
+                if past:
+                    past["gone"] = True  # back on after an absence is nobody's choice
+                continue
+            if past is None:
+                past = known[entity] = {"state": state, "hand": state == "on" and entity not in kept.get("started", [])}
+            elif state == "on" and past["state"] == "off":
+                past["hand"] = not past.get("gone") and (orders.get(entity) or {}).get("wish") != "включить"
+            elif state == "off" and past["hand"]:
+                past["hand"] = False
+                if (orders.get(entity) or {}).get("wish") != "выключить":
+                    manual[entity] = ts + settings["control"]["manual_hours"] * 3600
+            past.update(state=state, gone=False)
+            if past["hand"]:
+                if not past.get("told"):
+                    events.append({"what": "Котёл", "action": "не трогаем", "result": "изменено не HeatAI",
+                                   "reason": "включён вручную, выключим только при превышении лимита сети"})
+                past["told"] = True
+                manual.pop(entity, None)
+                wanted = [t for t in wanted if t.entity != entity and t.entity not in rules["stage_switches"]]
+                orders.pop(entity, None)
+                total, limit = plan["grid_kw"], plan["limit_kw"]
+                if total is None or limit is None or total <= limit:
+                    past["over"] = None
+                    continue
+                past["over"] = past.get("over") or ts
+                if ts - past["over"] >= OVER_S:
+                    past.update(over=None, hand=False, rest=ts + BOILER_REST)
+                    wanted.append(_switch("Котёл", entity, False, states, f"превышен лимит сети: {total:.1f} из {limit:g} кВт"))
+            else:
+                past.update(told=False, over=None)
+                if ts < past.get("rest", 0):
+                    wanted = [t for t in wanted if not (t.entity == entity and t.wish == "включить")]
+        return wanted, events
 
     def _with_test(self, wanted: list[Target], test: dict[str, Any], states: States) -> list[Target]:
         """The tested device is held on; everything else follows the plan."""
@@ -267,7 +313,8 @@ class Controller:
         if ours and hp["mode"] not in orders and ts - ours["ts"] < RESTART and mode not in (None, "unknown", "unavailable", ours["wish"]):
             orders[hp["mode"]] = {"wish": ours["wish"], "ts": ours["ts"], "tries": 1, "ok": True}
 
-        wanted = targets(settings, plan, states, kept)
+        wanted, told = self._boiler_by_hand(settings, plan, states, ts, targets(settings, plan, states, kept))
+        events += told
         if test:
             wanted = self._with_test(wanted, test, states)
         kept["testing"] = test["entity"] if test and test["level"] is not None else None
@@ -355,7 +402,8 @@ class Controller:
         names = {e: "Котёл" for e in settings["boiler"]["switches"]}
         names[settings["water"]["ten"]] = "Горячая вода, ТЭН"
         names.update({d["entity"]: f"{r['name']}, {TITLES[d['kind']]}" for r in settings["rooms"] for d in r["devices"]})
-        for entity in electric.intersection(self.data["kept"].get("started", [])) - set(self.data["manual"]):
+        for entity in electric.intersection(self.data["kept"].get("started", [])) - set(self.data["manual"]) \
+                - {e for e, past in self.data["kept"].get("boiler", {}).items() if past["hand"]}:
             state = (states.get(entity) or {}).get("state")
             if entity.startswith("switch.") and state == "on":
                 out.append(_switch(names[entity], entity, False, states, "HeatAI остановлен"))

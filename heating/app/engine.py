@@ -495,7 +495,7 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
             if not blocked:
                 backup.update(kw=kw, stages=stages)
                 break
-        if backup["kw"] != current:
+        if grid_on and backup["kw"] != current:  # an outage does not switch it
             memory.boiler_kw, memory.boiler_ts = backup["kw"], ts
         if why:
             backup["reason"] = why + (f"; {blocked}" if blocked else "")

@@ -75,7 +75,6 @@ def test_outage_stops_the_pump_and_the_return_restores_it():
     assert h.state("switch.hp") == "on" and h.state("select.hp") == "ECO"  # not stopped at once
     h.minute(11)
     assert h.state("switch.hp") == "off" and h.state("switch.kid") == "on"  # 12 h: the pump cannot last
-    assert h.state("switch.boiler") == "off"
     h.set("sensor.soc", 10)
     h.minute(2)
     assert h.state("switch.kid") == "off"  # the reserve
@@ -227,8 +226,9 @@ def test_switching_on_takes_over_what_already_runs():
     for entity in acs:
         h.set(entity, "heat")
     h.minute()
-    for entity in ("switch.kid", "switch.boiler", "switch.banya", *acs):
+    for entity in ("switch.kid", "switch.banya", *acs):
         assert (entity, "выключить") in h.sent, entity
+    assert h.state("switch.boiler") == "on"  # but the boiler goes only above the limit
     assert not h.controller.data["manual"]
 
 
@@ -658,3 +658,79 @@ def test_a_blink_of_the_grid_switches_nothing_off():
     grid(True)
     h.minute(6)
     assert h.state("switch.hp") == "on"
+
+
+def test_an_outage_does_not_switch_the_boiler():
+    h = House(kid=20, out=-6, soc=95)
+    h.minute(15)
+    assert h.state("switch.boiler") == "on"  # by HeatAI: night and cold
+    h.sent.clear()
+    h.set("binary_sensor.grid", "off")
+    h.set("sensor.grid", "0")
+    h.set("sensor.soc", 10)
+    h.minute(40)
+    assert h.state("switch.hp") == "off" and h.state("switch.boiler") == "on"
+    h.set("binary_sensor.grid", "on")
+    h.set("sensor.grid", "3000")
+    h.minute(15)
+    assert h.state("switch.boiler") == "on" and not [x for x in h.sent if x[0] in ("switch.boiler", "switch.stage1", "switch.stage2")]
+    h.set("sensor.out", 5)
+    h.minute(15)
+    assert h.state("switch.boiler") == "off"  # with the grid its usual rules hold
+
+
+def hand_boiler(**kw):
+    h = House(**{"kid": 23, "bed": 23, "office": 23, "out": 5, "soc": 97, **kw})
+    h.minute(5)
+    h.set("switch.boiler", "on")
+    h.minute(3)
+    return h
+
+
+def test_a_boiler_switched_on_by_hand_goes_off_only_above_the_limit():
+    h = hand_boiler()
+    h.minute(60 * 5)
+    assert h.state("switch.boiler") == "on" and sum("вручную" in e["reason"] for e in h.events) == 1
+    h.controller = Controller(json.loads(json.dumps(h.controller.data)))
+    assert not [t for t in h.controller.release(h.settings, h.states, h.now.timestamp()) if t.entity == "switch.boiler"]
+    h.minute(5)
+    assert h.state("switch.boiler") == "on"
+    h.set("sensor.grid", 31000)  # the limit is 30
+    h.minute(1)
+    h.set("sensor.grid", 29000)
+    h.minute(5)
+    assert h.state("switch.boiler") == "on"  # a peak
+    h.set("sensor.grid", 31000)
+    h.minute(3)
+    assert h.state("switch.boiler") == "off"
+    assert h.sent.count(("switch.boiler", "выключить")) == 1
+
+
+def test_a_boiler_switched_off_by_hand_stays_off():
+    h = hand_boiler(out=-6, kid=20)
+    h.set("switch.boiler", "off")
+    h.minute(30)
+    assert h.state("switch.boiler") == "off"
+
+
+def test_a_boiler_relay_that_comes_back_on_by_itself_is_not_a_persons():
+    h = House(kid=23, bed=23, office=23, out=5, soc=97)
+    h.minute(5)
+    h.set("switch.boiler", "unavailable")
+    h.minute(3)
+    h.set("switch.boiler", "on")
+    h.minute(5)
+    assert h.state("switch.boiler") == "off"
+
+
+def test_a_boiler_switched_on_while_control_was_off_is_a_persons():
+    h = House(kid=23, bed=23, office=23, out=5, soc=97)
+    h.set("switch.boiler", "on")
+    h.minute(60 * 3)
+    assert h.state("switch.boiler") == "on"
+    h.set("switch.boiler", "off")
+    h.minute(5)
+    h.controller.pause()
+    h.set("switch.boiler", "on")
+    h.minute(60 * 3)
+    assert h.state("switch.boiler") == "on"

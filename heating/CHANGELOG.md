@@ -1,3 +1,7 @@
+## 0.17.1
+- An outage or the battery's charge never switches the electric boiler: it is wired to the grid and stops by itself
+- Switched on by hand it runs until it is switched off by hand or the grid limit is passed for a minute, not for 2 hours
+
 ## 0.17.0
 - A blink of the grid shorter than 3 minutes no longer stops the heat pump and the boiler, and what was switched by
   hand stays so. After a real outage the heat pump may start 5 minutes after its stop instead of 10

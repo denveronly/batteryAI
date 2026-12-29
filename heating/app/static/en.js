@@ -381,6 +381,8 @@ const EN = {
 "термостат": "thermostat",
 "температура": "temperature",
 "Лимит сети": "Grid limit",
+"включён вручную, выключим только при превышении лимита сети": "switched on by hand, goes off only above the grid limit",
+"превышен лимит сети: {} из {} кВт": "above the grid limit: {} of {} kW",
 "Сеть только что пропала. Ждём 3 минуты, пока ничего не выключаем": "The grid has just gone. Waiting 3 minutes, nothing is switched off yet",
 "Лимит фазы": "Phase limit",
 "Запас": "Margin",
