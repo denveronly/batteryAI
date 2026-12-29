@@ -20,6 +20,7 @@ HEATER_PROOF_H, HEATER_MAX_H, HEATER_REST = 1.5, 4, 30 * 60
 PEAK_S = 5 * 60
 OVER_LAST = 3 * 60  # s above the limit before a heater that runs to the last goes too: the others go first
 LIMIT_REST = 15 * 60  # s what the limit has switched off stays off, so that it does not click
+WATER_LOST = 5 * 60  # s without the tank's sensor before the emergency cut-off
 WATER_PROOF_H = 2.0  # h the element may run while the tank's sensor does not move
 WATER_LAST = 150  # min of the night tariff left when the tank no longer waits for the battery
 WATER_BACK = 5.0  # the tank is heated again when it is this much below the goal
@@ -59,6 +60,7 @@ class Memory:
     rest: dict[str, float] = field(default_factory=dict)  # heaters that take a break, until when
     deaf: dict[str, float] = field(default_factory=dict)  # heaters stopped as the sensor did not react, since when
     values: dict[str, list[float]] = field(default_factory=dict)  # room sensors: [value, since]
+    water_lost: float | None = None  # since when the tank's sensor is gone
     water_deaf: float | None = None  # the tank's temperature that did not move while the element ran
     water: str = ""  # why the hot water is being heated now
     returns: float | None = None  # the planned end of this outage, kept when the schedule moves on
@@ -698,7 +700,9 @@ def _water(settings: dict[str, Any], states: States, now: datetime, memory: Memo
     rules = settings["water"]
     temperature, running = number(states, rules["temp"]), is_on(states, rules["ten"])
     pv, load, soc = kilowatts(states, rules["pv"]), kilowatts(states, rules["inverter"]), power["soc"]
-    out = {"temperature": temperature, "running": running, "want": False, "goal": rules["max"], "reason": "", "hard": False}
+    out = {"temperature": temperature, "running": running, "want": False, "goal": rules["max"], "reason": "", "hard": False, "alarm": "",
+           "guarded": rules["alarm_on"], "alarm_at": rules["alarm"]}
+    ts = now.timestamp()
     was, memory.water = memory.water, ""
     going = bool(was and running)
 
@@ -746,6 +750,14 @@ def _water(settings: dict[str, Any], states: States, now: datetime, memory: Memo
             out.update(want=False, reason="превышен лимит сети")
     if out["want"]:
         memory.water = mode
+    memory.water_lost = (memory.water_lost or ts) if temperature is None else None
+    if rules["alarm_on"]:
+        if temperature is None and ts - memory.water_lost >= WATER_LOST:
+            out["alarm"] = "датчик бака пропал"
+        elif temperature is not None and temperature >= rules["alarm"]:
+            out["alarm"] = f"бак {temperature:g}°, аварийный порог {rules['alarm']:g}°"
+        elif temperature is not None and memory.water_deaf == temperature:
+            out["alarm"] = "датчик бака не меняется, хотя ТЭН греет"
     return out
 
 

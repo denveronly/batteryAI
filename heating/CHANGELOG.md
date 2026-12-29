@@ -1,3 +1,10 @@
+## 0.20.0
+- Car charging: the current follows the voltage of its phase and the grid limit, between a lowest and a highest current.
+  A step up is 1 A a minute, a step down is answered within 10 seconds. A current set by hand is not exceeded for 2 hours
+- The voltage, current and power of the three phases on the main screen
+- Hot water: an emergency cut-off of the element with its state on the Hot water tab. It works also while HeatAI is not
+  in control
+
 ## 0.19.0
 - Hot water: at night the tank is heated only when it has cooled to 45° (set on the Hot water tab), and the battery is
   charged first. At the goal the element goes off at any hour, whoever switched it on, and also when the tank's sensor

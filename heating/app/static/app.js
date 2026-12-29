@@ -18,6 +18,9 @@ function svg(tag, attributes = {}, ...children) {
 }
 const ICONS = {
   thermostat: "M12 3a2 2 0 0 0-2 2v8.5a4 4 0 1 0 4 0V5a2 2 0 0 0-2-2zM12 9v7",
+  shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM12 8v5M12 16v.5",
+  phase: "M13 2 5 14h6l-1 8 8-12h-6z",
+  car: "M4 16v-4l2-5h12l2 5v4zM4 12h16M7 16v2M17 16v2M7.5 14h.5M16 14h.5",
   water_floor: "M3 18h18M6 14c1.5-1.5-1.5-3 0-4.5S4.5 6.5 6 5M12 14c1.5-1.5-1.5-3 0-4.5S10.5 6.5 12 5M18 14c1.5-1.5-1.5-3 0-4.5S16.5 6.5 18 5",
   floor: "M3 9h18v10H3zM6 12h12M6 16h12",
   ac: "M3 5h18v7H3zM6 9h12M8 15v3M12 15v5M16 15v3",
@@ -117,6 +120,14 @@ function limitControl(limit) {
   return el("div", { className: "limit" }, el("span", { className: "muted small", textContent: T`Лимит сети` }),
     step(-1, T`Уменьшить лимит на 1 кВт`, "−"), value, step(1, T`Увеличить лимит на 1 кВт`, "+"));
 }
+// The three phases and the car's charger.
+function electric() {
+  const car = data.car;
+  return [...(data.phases || []).map((r) => fact("phase", T`Фаза ${r.name}`, r.volts == null ? T`нет данных` : T`${Math.round(r.volts)} В`,
+    [r.amps != null && T`${r.amps.toFixed(1)} А`, r.kw != null && kw(r.kw)].filter(Boolean).join(", "), Boolean(car && car.phase === r.name && r.volts != null && r.volts < car.low_v))),
+    car && fact("car", T`Зарядка машины`, car.amps == null ? T`нет связи` : T`${car.amps} А`,
+      `${car.kw != null ? `${kw(car.kw)}. ` : ""}${car.ruled ? T`От ${car.min_a} до ${car.max_a} А, фаза ${car.phase} не ниже ${car.low_v} В. ${capital(car.reason)}` : T`HeatAI током не управляет`}`, car.kw > 0.3)];
+}
 function system(p) {
   const limit = p.limit_kw, top = limit || Math.max(p.grid_kw || 0, p.planned_kw || 0, 10);
   const share = (v) => `${Math.min(100, Math.max(0, v / top * 100))}%`;
@@ -140,7 +151,7 @@ function system(p) {
       boiler && fact("boiler", T`Электрокотёл`, boiler.kw ? T`Ступень ${boiler.stages.join(T` и `)}, ${boiler.kw} кВт` : T`Не нужен`,
         `${p.grid === "off" ? T`Без сети не работает` : boiler.running ? T`Реле включено, греет по своему термостату` : T`Реле выключено`}.${why(boiler.reason)}`, boiler.kw > 0),
       p.banya && fact("water_floor", T`Насос бани`, p.banya.active ? T`Импульсами` : T`Выключен`,
-        `${capital(now(p.banya.running))}.${why(p.banya.reason)}`, p.banya.active)));
+        `${capital(now(p.banya.running))}.${why(p.banya.reason)}`, p.banya.active), ...electric()));
 }
 function spark(points) {
   if (!points || points.length < 3) return null;
@@ -519,13 +530,14 @@ const YES = "yes";
 const GENERAL = [
   [T`Тариф`, "tariff", [["night", T`Ночной тариф`, "text"], ["night_price", T`Цена ночью`], ["day_price", T`Цена днём`]]],
   [T`Сеть`, "grid", [["limit_kw", T`Лимит, кВт`], ["margin_kw", T`Запас до лимита, кВт`], ["phase_limit_kw", T`Лимит на фазу, кВт`], ["power", T`Потребление от сети`, E],
-    ["phase_a", T`Фаза A`, E], ["phase_b", T`Фаза B`, E], ["phase_c", T`Фаза C (можно пусто)`, E], ["status", T`Есть ли сеть (on/off)`, E], ["soc", T`Заряд батареи`, E]]],
+    ["phase_a", T`Фаза A`, E], ["phase_b", T`Фаза B`, E], ["phase_c", T`Фаза C (можно пусто)`, E], ...["a", "b", "c"].flatMap((p) => [[`volts_${p}`, T`Напряжение фазы ${p.toUpperCase()}`, E], [`amps_${p}`, T`Ток фазы ${p.toUpperCase()}`, E]]), ["status", T`Есть ли сеть (on/off)`, E], ["soc", T`Заряд батареи`, E]]],
   [T`Тепловой насос`, "heat_pump", [["switch", T`Включение`, E], ["power", T`Мощность`, E], ["max_kw", T`Максимум, кВт`], ["run_kw", T`Обычно берёт, кВт`], ["eco_kw", T`В экономии берёт, кВт`], ["mode", T`Режим насоса`, E], ["eco_option", T`Название экономного режима`, "text"], ["run_option", T`Обычный режим, если свой неизвестен`, "text"], ["levels_kw", T`На графике: ECO до, Normal до, кВт`],
     ["outlet", T`Температура подачи`, E], ["setpoint", T`Уставка подачи`, E], ["lag", T`Не хватает, если подача ниже уставки на, °`], ["lag_min", T`и это длится дольше, мин`],
     ["collector", T`Температура коллектора`, E], ["collector_below", T`Насос стоит: водяной пол выключать, если в коллекторе ниже, °`], ["collector_min", T`и там холодно дольше, мин`]]],
   [T`Электрокотёл`, "boiler", [["switches", T`Выключатели, через запятую`, E], ["stage_switches", T`Выключатели ступеней по порядку`, E], ["power", T`Мощность`, E], ["stages_kw", T`Мощность ступеней, кВт, через запятую`], ["night_below", T`Подключать ночью, если на улице холоднее, °`], ["need_both", T`Нужно и то и другое: холодно и батарея не успевает`, YES], ["by_day", T`Днём, если комната холоднее минимума`, YES]]],
+  [T`Зарядка машины`, "charger", [["current", T`Ток зарядки`, E], ["power", T`Мощность`, E], ["phase", T`Фаза a, b или c`, "text"], ["min_a", T`Ток от, А`], ["max_a", T`Ток до, А`], ["low_v", T`Фаза не ниже, В`], ["spare_v", T`Начинать снижать раньше на, В`]]],
   [T`Дровяной котёл`, "wood", [["temp", T`Температура котла`, E], ["above", T`Работает, если теплее, °`]]],
-  [T`Чем управлять`, "control", [["thermostats", T`Термостаты`, YES], ["heat_pump", T`Тепловой насос`, YES], ["boiler", T`Электрокотёл`, YES], ["banya", T`Насос бани`, YES], ["water", T`ТЭН горячей воды`, YES],
+  [T`Чем управлять`, "control", [["thermostats", T`Термостаты`, YES], ["heat_pump", T`Тепловой насос`, YES], ["boiler", T`Электрокотёл`, YES], ["banya", T`Насос бани`, YES], ["water", T`ТЭН горячей воды`, YES], ["charger", T`Ток зарядки машины`, YES],
     ["manual_hours", T`Ручные изменения не трогать, ч`]]],
   [T`Измерение мощности`, "learn", [["apply", T`Брать измеренное вместо введённого`, YES], ["tests", T`Ненадолго включать, чтобы измерить`, YES]]],
   [T`Батарея`, "battery", [["power", T`Мощность батареи (плюс = заряд)`, E], ["load", T`Нагрузка дома через инвертор`, E], ["capacity_kwh", T`Ёмкость, кВт·ч`],
@@ -643,15 +655,18 @@ const waterForm = el("div");
 async function openWater() {
   try { await loadSettings(); } catch { showError(T`Настройки не загрузились.`); return; }
   const draft = structuredClone(form), w = draft.water, note = el("span", { className: "muted", role: "status" });
-  waterForm.replaceChildren(el("div", { className: "steppers" }, stepper(w, "max", T`Греть бак до`, 1, 30, 75, deg), stepper(w, "night_below", T`Ночью включать при`, 1, 10, 75, deg), stepper(w, "evening_below", T`Вечером включать при`, 1, 10, 70, deg), stepper(w, "evening_to", T`Вечером греть до`, 1, 10, 75, deg)),
+  waterForm.replaceChildren(el("div", { className: "steppers" }, stepper(w, "max", T`Греть бак до`, 1, 30, 75, deg), stepper(w, "night_below", T`Ночью включать при`, 1, 10, 75, deg), stepper(w, "evening_below", T`Вечером включать при`, 1, 10, 70, deg), stepper(w, "evening_to", T`Вечером греть до`, 1, 10, 75, deg), stepper(w, "alarm", T`Аварийно отключать при`, 1, 40, 90, deg)),
     el("div", { className: "fields times" }, field(w, "night", T`Ночной нагрев, часы`, "text"), field(w, "evening", T`Вечерний догрев, часы (пусто = не греть)`, "text"), field(w, "sun", T`От солнца, часы (пусто = не греть)`, "text"), field(w, "sun_kw", T`От солнца, если панели дают от, кВт`), field(w, "sun_soc", T`и батарея заряжена от, %`),
-      flag(draft.control, "water", T`ТЭНом управляет HeatAI`)),
+      flag(draft.control, "water", T`ТЭНом управляет HeatAI`), flag(w, "alarm_on", T`Аварийное отключение ТЭН`)),
     el("div", { className: "actions" }, el("button", { type: "button", className: "primary", textContent: T`Сохранить`, onclick: async () => { if (await save(draft, note)) { await openWater(); } } }), note));
 }
 function waterPanel() {
   const w = data.plan && data.plan.water;
   if (!w) return [];
-  return [el("div", { className: "facts" }, fact("water_floor", T`Бак`, deg(w.temperature), w.want ? T`Греем до ${deg(w.goal)}` : ""),
+  const trip = data.water_trip || {}, last = trip.ts ? T`Последний раз сработало ${at(trip.ts * 1000)}: ${trip.why}` : T`Ещё ни разу не срабатывало`;
+  return [el("div", { className: "facts" }, fact("shield", T`Аварийное отключение`, !w.guarded ? T`Выключено` : w.alarm ? T`Сработало` : T`Норма`,
+      `${w.guarded ? w.alarm ? `${capital(w.alarm)}. ` : T`Отключит ТЭН при ${deg(w.alarm_at)}, при потере или зависании датчика, даже если управление HeatAI выключено. ` : ""}${last}`, Boolean(w.alarm)),
+    fact("water_floor", T`Бак`, deg(w.temperature), w.want ? T`Греем до ${deg(w.goal)}` : ""),
     fact("boiler", T`ТЭН`, w.want ? T`Греть` : T`Не греть`, `${w.running == null ? T`Нет связи` : w.running ? T`Сейчас работает` : T`Сейчас выключен`}. ${capital(w.reason)}`, w.want)), waterForm];
 }
 // Ventilation run by hand. The heat exchanger has no speed sensor: its speed is read from the power of its socket.

@@ -19,6 +19,7 @@ DEFAULTS: dict[str, Any] = {
     "tariff": {"night": "23:00-07:00", "night_price": 0.0, "day_price": 0.0, "currency": "UAH"},
     "grid": {
         "power": "", "phase_a": "", "phase_b": "", "phase_c": "",
+        "volts_a": "", "volts_b": "", "volts_c": "", "amps_a": "", "amps_b": "", "amps_c": "",  # shown; the voltage also rules the car
         "status": "", "soc": "",
         "limit_kw": None,        # total import that must not be exceeded
         "phase_limit_kw": None,  # the same for each phase
@@ -57,10 +58,13 @@ DEFAULTS: dict[str, Any] = {
         "night_below": 45.0,         # but only when the tank is this cold: warmer is enough for a shower
         "evening": "18:00-20:30", "evening_below": 38.0, "evening_to": 45.0,  # a top-up when the tank is nearly cold
         "sun": "09:00-15:00", "pv": "", "sun_kw": 4.0, "sun_soc": 90.0,       # from the sun's surplus
+        "alarm_on": True, "alarm": 75.0,  # the emergency cut-off: works also while HeatAI is not in control
         "inverter": "", "inverter_kw": 3.8,  # load of the inverter the element hangs on: start only below this
     },
-    # Nothing is ever switched while enabled is false.
-    "control": {"enabled": False, "thermostats": True, "heat_pump": True, "boiler": False, "banya": False, "water": False, "manual_hours": 2.0},
+    # A car charger with an adjustable current. The current follows the voltage of its phase and the grid limit.
+    "charger": {"current": "", "power": "", "phase": "b", "min_a": 16.0, "max_a": 32.0, "low_v": 175.0, "spare_v": 3.0},
+    # Nothing is ever switched while enabled is false, except for the emergency cut-off of the hot water.
+    "control": {"enabled": False, "thermostats": True, "heat_pump": True, "boiler": False, "banya": False, "water": False, "charger": False, "manual_hours": 2.0},
     # Measured power replaces the typed one; tests switch an unknown device on for a few minutes.
     "learn": {"apply": True, "tests": True},
     "ramp_min": 5,               # electric heaters are switched on one at a time, this far apart
@@ -156,7 +160,7 @@ def validate(raw: Any) -> dict[str, Any]:
         tariff[key] = _number(tariff[key], "Цена", 0, 1000)
     tariff["currency"] = str(tariff["currency"])[:8]
 
-    for key in ("power", "phase_a", "phase_b", "phase_c", "status", "soc"):
+    for key in ("power", "phase_a", "phase_b", "phase_c", "status", "soc", *(f"{k}_{p}" for k in ("volts", "amps") for p in "abc")):
         grid[key] = _entity(grid[key], "Сеть")
     grid["limit_kw"] = _number(grid["limit_kw"], "Лимит сети", 1, 200, optional=True)
     grid["phase_limit_kw"] = _number(grid["phase_limit_kw"], "Лимит фазы", 1, 100, optional=True)
@@ -184,7 +188,7 @@ def validate(raw: Any) -> dict[str, Any]:
     for key in ("eco_option", "run_option"):
         hp[key] = str(hp[key]).strip()[:40]
     control = s["control"]
-    for key in ("enabled", "thermostats", "heat_pump", "boiler", "banya", "water"):
+    for key in ("enabled", "thermostats", "heat_pump", "boiler", "banya", "water", "charger"):
         control[key] = _flag(control[key])
     control["manual_hours"] = _number(control["manual_hours"], "Уступать ручным изменениям", 0, 48)
     water = s["water"]
@@ -194,11 +198,22 @@ def validate(raw: Any) -> dict[str, Any]:
         water[key] = str(water[key] or "").replace(" ", "")
         if water[key] and not WINDOW.match(water[key]):
             raise Invalid("Горячая вода: часы нужны в виде 23:30-07:30")
-    for key, low, high in (("kw", 0.1, 30), ("max", 30, 75), ("night_below", 10, 75), ("evening_below", 10, 70), ("evening_to", 10, 75),
+    for key, low, high in (("kw", 0.1, 30), ("max", 30, 75), ("alarm", 40, 90), ("night_below", 10, 75), ("evening_below", 10, 70), ("evening_to", 10, 75),
                            ("sun_kw", 0, 100), ("sun_soc", 0, 100), ("inverter_kw", 0, 100)):
         water[key] = _number(water[key], "Горячая вода", low, high)
+    water["alarm_on"] = _flag(water["alarm_on"])
+    water["alarm"] = max(water["alarm"], water["max"] + 2)  # not below what normal heating reaches
     if water["evening_below"] >= water["evening_to"]:
         raise Invalid("Горячая вода: вечером греть нужно выше, чем порог включения")
+    car = s["charger"]
+    for key in ("current", "power"):
+        car[key] = _entity(car[key], "Зарядка машины")
+    if car["phase"] not in ("a", "b", "c"):
+        raise Invalid("Зарядка машины: фаза a, b или c")
+    for key, low, high in (("min_a", 6, 32), ("max_a", 6, 32), ("low_v", 150, 230), ("spare_v", 0, 30)):
+        car[key] = _number(car[key], "Зарядка машины", low, high)
+    if car["min_a"] > car["max_a"]:
+        raise Invalid("Зарядка машины: наименьший ток больше наибольшего")
     s["learn"] = {key: _flag(value) for key, value in s["learn"].items()}
     boiler["stage_switches"] = _entities(boiler["stage_switches"], "Ступени котла")
     boiler["power"] = _entity(boiler["power"], "Котёл")

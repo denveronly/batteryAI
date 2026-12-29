@@ -19,16 +19,18 @@ from aiohttp import web
 
 import fans
 import history
+from charger import Charger
 from config import Invalid, Store
 from control import Controller, Target
 from learn import Learner
-from engine import Memory, decisions, plan, watch_values
+from engine import Memory, decisions, kilowatts, number, plan, watch_values
 from ha import HAError, HomeAssistant
 
 _LOGGER = logging.getLogger("heating")
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 STATIC = Path(__file__).parent / "static"
 INGRESS = {"172.30.32.2"}  # the Supervisor's ingress proxy; nothing else may open the panel
+CAR_INTERVAL = min(10, int(os.environ.get("HEATING_DEV_INTERVAL", 10)))
 INTERVAL = int(os.environ.get("HEATING_DEV_INTERVAL", 60))
 KEEP_DAYS = 30
 HISTORY_AGE = 300
@@ -134,6 +136,12 @@ class App:
         self.histories: dict[int | tuple[str, int], tuple[float, dict[str, Any]]] = {}
         self.stages: dict[str, int | None] = {}  # the last known speed of the heat exchanger
         self.fan_lock = asyncio.Lock()
+        self.car, self.car_reason, self.car_way = Charger(), "", ""
+        self.trip_path = DATA / "alarm.json"
+        try:
+            self.trip = json.loads(self.trip_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.trip = {}
 
     def climates(self) -> list[str]:
         return [e for e in history.entities(self.store.settings) if e.startswith("climate.")]
@@ -154,6 +162,7 @@ class App:
                 if self.learner.observe(self.store.settings, self.states, time.time(), self.result["grid"]):
                     self.save(self.learn_path, self.learner.data)
                 self.log.record_climate(int(time.time()), self.climates(), self.states)
+                await self.guard_water()
                 if self.store.settings["control"]["enabled"]:
                     await self.act()
                 elif self.controller.pause():
@@ -166,6 +175,16 @@ class App:
             except Exception:  # the loop must survive one bad reading
                 self.error = "Ошибка расчёта, подробности в журнале аддона"
                 _LOGGER.exception("Planning failed")
+
+    async def guard_water(self) -> None:
+        """The emergency cut-off of the hot water element. It does not ask who is in control."""
+        water, entity = (self.result or {}).get("water"), self.store.settings["water"]["ten"]
+        if not water or not water["alarm"] or water["running"] is not True:
+            return
+        await self.send(Target("Горячая вода, ТЭН", entity, "выключить", False, [("switch", "turn_off", {"entity_id": entity})],
+                               f"аварийное отключение: {water['alarm']}"))
+        self.trip = {"ts": int(time.time()), "why": water["alarm"]}
+        self.save(self.trip_path, self.trip)
 
     async def send(self, target: Target, note: str = "отправлено") -> None:
         try:
@@ -210,13 +229,91 @@ class App:
             await self.update()
             await asyncio.sleep(INTERVAL)
 
+    def car_ruled(self) -> bool:
+        control = self.store.settings["control"]
+        return control["enabled"] and control["charger"] and bool(self.store.settings["charger"]["current"])
+
+    async def car_loop(self) -> None:
+        """Faster than the plan: the voltage has to be answered before the heat pump drops out."""
+        while True:
+            if self.car_ruled():
+                try:
+                    await self.drive_car()
+                except HAError as err:
+                    _LOGGER.warning("Car charger: %s", err)
+                except Exception:
+                    _LOGGER.exception("Car charger failed")
+            else:
+                self.car, self.car_reason = Charger(), ""
+            await asyncio.sleep(CAR_INTERVAL)
+
+    async def drive_car(self) -> None:
+        settings = self.store.settings
+        rules, grid = settings["charger"], settings["grid"]
+        names = {"a": rules["current"], "kw": rules["power"], "v": grid[f"volts_{rules['phase']}"], "total": grid["power"]}
+        items = await asyncio.gather(*(self.ha.state(e) for e in names.values() if e))
+        states = {item["entity_id"]: item for item in items if item}
+        self.states.update(states)  # the panel shows what the decision was made on
+        now = datetime.now(timezone.utc)
+        volts = None if _stale(states.get(names["v"]), now) else number(states, names["v"])
+        squeezed = bool(self.result) and any(not d["want"] and "лимит" in d["reason"] for r in self.result["rooms"] for d in r["devices"])
+        before = number(states, names["a"])
+        order, why = self.car.step(rules, before, volts, kilowatts(states, names["kw"]) if names["kw"] else None,
+                                   kilowatts(states, names["total"]), grid["limit_kw"], squeezed, time.time(),
+                                   settings["control"]["manual_hours"] * 3600)
+        self.car_reason = why
+        if order is None:
+            return
+        way = "down" if order < before else "up"
+        await self.set_car(rules["current"], order)
+        if way == "down" or way != self.car_way:  # not every step up
+            self.log.action(int(time.time()), "Зарядка машины", f"{order:g} А", why, "отправлено")
+        self.car_way = way
+
+    async def set_car(self, entity: str, amps: float) -> None:
+        domain = entity.split(".")[0]
+        if domain == "select":
+            options = (self.states.get(entity) or {}).get("attributes", {}).get("options") or []
+            option = next((o for o in options if re.sub(r"[^0-9.]", "", str(o)) == f"{amps:g}"), None)
+            if option is None:
+                raise HAError(f"у зарядки нет тока {amps:g} А")
+            await self.ha.call_service(domain, "select_option", {"entity_id": entity, "option": option})
+        else:
+            await self.ha.call_service(domain, "set_value", {"entity_id": entity, "value": amps})
+
+    async def park_car(self) -> None:
+        """Nobody watches the voltage while the add-on is stopped."""
+        rules = self.store.settings["charger"]
+        now_a = number(self.states, rules["current"])
+        if self.car_ruled() and now_a is not None and now_a > rules["min_a"]:
+            try:
+                await self.set_car(rules["current"], rules["min_a"])
+            except HAError as err:
+                _LOGGER.warning("Could not lower the car's current: %s", err)
+
+    def phases(self) -> list[dict[str, Any]]:
+        grid = self.store.settings["grid"]
+        rows = [{"name": p.upper(), "volts": number(self.states, grid[f"volts_{p}"]), "amps": number(self.states, grid[f"amps_{p}"]),
+                 "kw": kilowatts(self.states, grid[f"phase_{p}"]) if grid[f"phase_{p}"] else None} for p in "abc"]
+        return [r for r in rows if any(r[k] is not None for k in ("volts", "amps", "kw"))]
+
+    def car_report(self) -> dict[str, Any] | None:
+        rules = self.store.settings["charger"]
+        if not rules["current"]:
+            return None
+        return {"amps": number(self.states, rules["current"]), "kw": kilowatts(self.states, rules["power"]) if rules["power"] else None,
+                "phase": rules["phase"].upper(), "min_a": rules["min_a"], "max_a": rules["max_a"], "low_v": rules["low_v"],
+                "ruled": self.car_ruled(), "reason": self.car_reason}
+
     async def run(self, app: web.Application):
         async with aiohttp.ClientSession() as session:
             self.ha = HomeAssistant(session)
-            task = asyncio.create_task(self.loop())
+            tasks = [asyncio.create_task(self.loop()), asyncio.create_task(self.car_loop())]
             yield
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await self.park_car()
             if self.store.settings["control"]["enabled"]:
                 try:
                     await self.release(await self.ha.states(), "отправлено перед остановкой")
@@ -228,6 +325,7 @@ class App:
             "version": os.environ.get("HEATING_VERSION", "dev"), "error": self.error or self.store.error,
             "plan": self.result, "banya": self.store.settings["banya"]["occupied"], "log": self.log.recent(), "actions": self.log.actions(),
             "control": self.store.settings["control"]["enabled"],
+            "water_trip": self.trip, "phases": self.phases(), "car": self.car_report(),
             "views": self.views(), "english": self.store.settings["english"],
             "fans": fans.report(self.store.settings, self.states, self.stages),
             "learned": self.learner.report(self.store.settings),
@@ -409,6 +507,12 @@ async def ingress_only(request: web.Request, handler):
     response = await handler(request)
     response.headers["Cache-Control"] = "no-cache"
     return response
+
+
+def _stale(item: dict[str, Any] | None, now: datetime) -> bool:
+    """A meter that has not reported for minutes: its last voltage says nothing."""
+    stamp = (item or {}).get("last_reported") or (item or {}).get("last_updated")
+    return bool(stamp) and (now - datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))).total_seconds() > 180
 
 
 def make_app() -> web.Application:

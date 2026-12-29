@@ -58,6 +58,12 @@ class HomeAssistant:
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise HAError(f"Нет связи с Home Assistant: {err or type(err).__name__}") from err
 
+    async def state(self, entity: str) -> dict[str, Any] | None:
+        try:
+            return await self._get(f"/states/{quote(entity)}", timeout=8)
+        except HAError:
+            return None  # one that is missing or late counts as unknown
+
     async def states(self) -> dict[str, dict[str, Any]]:
         return {item["entity_id"]: item for item in await self._get("/states")}
 
