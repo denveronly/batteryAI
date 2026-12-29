@@ -5,8 +5,9 @@ only shows its plan and switches nothing. What it may control is chosen in Setti
 
 A command is sent only when a device is not as planned, logged, and checked a minute later. If anyone else
 changes a device, HeatAI leaves it alone for two hours, so overheat protection in other automations wins.
-Thermostats that are off or in eco, and air conditioners that cool, are not touched. When the add-on stops,
-it switches off the electric heat it has started.
+Thermostats that are off or in eco, and air conditioners that cool, are not touched. When the add-on stops
+or is updated, the heaters in the rooms stay on. Small heaters (up to 1 kW) are left alone: one that is on heats until
+the room is warm, one switched on by hand is never switched off, and only an outage with a nearly empty battery stops them.
 
 The panel is in English; EN | RU at the top switches the language in this browser. Room names and notes are shown in
 English when the settings have them under `english`, for example `{"Кухня": "Kitchen"}`. Settings, Look changes between Glass and Classic, also in this browser only.

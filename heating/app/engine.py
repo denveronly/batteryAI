@@ -30,6 +30,7 @@ LIFT_MAX = 2.0  # how far above the goal a thermostat standing in another room m
 BOILER_SPARE = 1.5  # extra room needed for a larger boiler stage
 BOILER_PAUSE = 15 * 60
 GRID_HOLD = 5 * 60
+RESUME = 15 * 60  # s a restart may take
 BLINK = 3 * 60  # s without the grid before it is an outage: after a return it often blinks a few times
 PUMP_HOLD = 5 * 60  # s the last reading of the heat pump counts while it is out of the network
 RESTART_KW = 0.5  # extra room needed to switch something on that is off now
@@ -74,6 +75,22 @@ class Memory:
     hp_seen: tuple[float, bool, float | None] | None = None  # the heat pump: when, on, kW
     outage: bool = False
     shed: set[str] = field(default_factory=set)  # what the outage switched off and is not back yet
+
+
+SMALL_KW = 1.0
+
+
+def small(device: dict[str, Any]) -> bool:
+    """A ceramic heater of some hundred watts: once on, it is left alone until the room is warm."""
+    return device["kind"] == "heater" and device["kw"] <= SMALL_KW
+
+
+def resume(settings: dict[str, Any], memory: Memory, left: dict[str, float], ts: float) -> None:
+    """After a restart: what was heating is taken over as it is, up to the upper threshold it was heating to."""
+    for room in settings["rooms"]:
+        for device in room["devices"]:
+            if 0 <= ts - left.get(device["entity"], float("-inf")) < RESUME:
+                memory.on[device["entity"]] = memory.wished[device["entity"]] = memory.demand[room["name"]] = True
 
 
 def number(states: States, entity: str) -> float | None:
@@ -562,6 +579,8 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
                     why = "ждёт очереди"
                 else:
                     want, why = True, "отдаёт тепло, оставшееся в коллекторе" if collected else "греет тепловой насос"
+            elif small(device) and device["running"] and not (outage and power["out"]) and (demand or temperature < room["goal"]):
+                want, why, protected = True, "греет, пока в комнате не станет тепло", True
             elif outage and device["keep"]:
                 protected = True
                 if power["out"]:
@@ -598,7 +617,7 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
             if held:
                 want, why = before, "не переключаем слишком часто"
             if kind == "heater":
-                unsafe = _heater_unsafe(room["_item"], entity, states, now, memory, bool(device["running"]))
+                unsafe = _heater_unsafe(room["_item"], entity, states, now, memory, bool(device["running"]), not small(device))
                 if want and unsafe:
                     want, why = False, unsafe
             starting = want and not protected and not before and not device["running"]
@@ -606,14 +625,14 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
                 want, why = False, "включаем по одному" + (", возвращаем после отключения" if entity in memory.shed else "")
                 queued = True
             blocked_now = False
-            if want and grid_on and ts < memory.blocked.get(entity, 0):
+            if want and grid_on and ts < memory.blocked.get(entity, 0) and not (small(device) and device["running"]):
                 blocked_now = True
                 want, why = False, "недавно не хватило места в лимите сети, ждём"
             if want and grid_on and kind != "water_floor":  # its switch is only a small circulation pump
                 on = bool(device["running"])
                 blocked = budget.take(device["kw"], device["phase"], on, inside=device["inverter"], now_kw=device["_now_kw"])
-                if blocked and on and device["keep"] and budget.total is not None and budget.phase_limit is None \
-                        and not (above and ts - memory.over_since >= OVER_LAST):
+                if blocked and on and (small(device) or device["keep"] and budget.total is not None and budget.phase_limit is None
+                                       and not (above and ts - memory.over_since >= OVER_LAST)):
                     # Runs to the last: what is only reserved for others, or the margin, does not stop it.
                     budget.take(device["kw"], device["phase"], True, force=True, inside=device["inverter"], now_kw=device["_now_kw"])
                     blocked = ""
@@ -672,14 +691,14 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
     }
 
 
-def _heater_unsafe(room: dict[str, Any], entity: str, states: States, now: datetime, memory: Memory, on: bool) -> str:
+def _heater_unsafe(room: dict[str, Any], entity: str, states: States, now: datetime, memory: Memory, on: bool, breaks: bool = True) -> str:
     """Why a heater must not run now, or an empty string."""
     ts, since = now.timestamp(), [memory.values[e][1] for e in room["sensors"] if e in memory.values]
     if on:
         ran = _age_minutes({"last_updated": states[entity].get("last_changed")}, now) / 60
-        if ran >= HEATER_MAX_H:
+        if breaks and ran >= HEATER_MAX_H:
             memory.rest[entity] = ts + HEATER_REST
-        elif ran >= HEATER_PROOF_H and since and max(since) < ts - ran * 3600:
+        if ran >= HEATER_PROOF_H and since and max(since) < ts - ran * 3600:
             memory.deaf[entity] = ts
     if entity in memory.deaf:
         if since and max(since) <= memory.deaf[entity]:

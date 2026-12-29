@@ -12,8 +12,10 @@ from engine import Memory, plan, watch_values  # noqa: E402
 
 
 class House:
-    def __init__(self, now=NIGHT, settings=None, **kw):
+    def __init__(self, now=NIGHT, settings=None, big=False, **kw):
         s = settings or house()
+        if big:  # not one of the small ceramic heaters that are left alone
+            s["rooms"][0]["devices"][0]["kw"] = 1.2
         s["control"].update(enabled=True, boiler=True)
         s["heat_pump"]["mode"] = "select.hp"
         s["boiler"]["stage_switches"] = ["switch.stage1", "switch.stage2"]
@@ -185,7 +187,7 @@ def test_nothing_is_set_above_the_ceiling():
 
 
 def test_stopping_the_addon_switches_its_electric_heat_off():
-    h = House(kid=20, out=8)
+    h = House(big=True, kid=20, out=8)
     h.minute(3)
     assert [t.entity for t in h.controller.release(h.settings, h.states, h.now.timestamp())] == ["switch.kid"]
 
@@ -263,7 +265,7 @@ def test_outage_does_not_raise_a_room_that_is_not_main():
 
 
 def test_restart_is_not_a_manual_change():
-    h = House(kid=20, out=8)
+    h = House(big=True, kid=20, out=8)
     h.minute(3)
     for target in h.controller.release(h.settings, h.states, h.now.timestamp()):
         h.set(target.entity, "off")
@@ -275,7 +277,7 @@ def test_restart_is_not_a_manual_change():
 
 def test_a_late_report_of_our_own_release_is_not_a_person():
     for seen_on in (True, False):  # the new start still sees "on", or its own order is answered by the old "off"
-        h = House(kid=20, out=8)
+        h = House(big=True, kid=20, out=8)
         h.minute(3)
         assert [t.entity for t in h.controller.release(h.settings, h.states, h.now.timestamp())] == ["switch.kid"]
         h.controller = Controller(json.loads(json.dumps(h.controller.data)))
@@ -333,7 +335,7 @@ def test_kept_heater_runs_up_to_the_goal_without_the_grid():
 
 
 def test_release_leaves_what_a_person_has_switched():
-    h = House(kid=20, out=8)
+    h = House(big=True, kid=20, out=8)
     h.minute(3)
     assert "switch.kid" in [t.entity for t in h.controller.release(h.settings, h.states, h.now.timestamp())]
     h.controller.data["manual"]["switch.kid"] = h.now.timestamp() + 3600
@@ -439,9 +441,9 @@ def test_hot_water_is_only_shown_until_it_is_handed_over():
     assert h.minute(5)["water"]["want"] and h.state("switch.ten") == "off"
 
 
-def heated(minutes, outage, warms):
+def heated(minutes, outage, warms, big=False):
     """The kid's heater with a sensor that may be frozen; returns the minutes it was on in a row, at most."""
-    h = House(kid=21, bed=23, office=23, out=8, soc=95)
+    h = House(big=big, kid=21, bed=23, office=23, out=8, soc=95)
     h.settings["battery"].update(capacity_kwh=500)
     h.states["climate.kid"]["attributes"]["current_temperature"] = 20
     if outage:
@@ -469,8 +471,9 @@ def test_heater_stops_when_the_sensor_is_frozen():
 
 def test_heater_takes_a_break_even_with_a_live_sensor():
     for outage in (False, True):
-        h, longest = heated(330, outage, warms=True)
+        h, longest = heated(330, outage, warms=True, big=True)
         assert 200 <= longest <= 245 and h.sent.count(("switch.kid", "включить")) == 2, (outage, longest)
+        assert heated(330, outage, warms=True)[1] >= 325  # a small ceramic one needs no break
 
 
 def test_pump_starts_again_although_the_first_command_is_lost():
@@ -552,7 +555,7 @@ def test_control_is_off_by_default():
 
 
 def test_a_heater_switched_on_by_hand_stays_on_although_the_plan_agreed_at_first():
-    h = House(kid=21.9, bed=22, office=22, out=8, soc=90)  # the goal is 22: not cold enough to start by itself
+    h = House(big=True, kid=21.9, bed=22, office=22, out=8, soc=90)  # the goal is 22: not cold enough to start by itself
     kid = h.settings["rooms"][0]["devices"][0]
     kid["keep"] = True
     h.set("binary_sensor.grid", "off")
@@ -570,7 +573,7 @@ def test_a_heater_switched_on_by_hand_stays_on_although_the_plan_agreed_at_first
 
 def test_an_outage_does_not_undo_what_a_person_did_with_a_heater_that_runs_to_the_last():
     for keep in (True, False):
-        h = House(now=DAY, kid=23, bed=23, office=23, out=8, soc=90)
+        h = House(big=True, now=DAY, kid=23, bed=23, office=23, out=8, soc=90)
         h.settings["rooms"][0]["devices"][0]["keep"] = keep
         h.minute(3)
         h.set("switch.kid", "on")
@@ -579,7 +582,7 @@ def test_an_outage_does_not_undo_what_a_person_did_with_a_heater_that_runs_to_th
         h.set("sensor.grid", "unavailable")
         h.minute(10)
         assert h.state("switch.kid") == ("on" if keep else "off")
-    h = House(now=DAY, kid=23, bed=23, office=23, out=8, soc=90)
+    h = House(big=True, now=DAY, kid=23, bed=23, office=23, out=8, soc=90)
     h.settings["rooms"][0]["devices"][0]["keep"] = True
     h.minute(3)
     h.set("switch.kid", "on")
@@ -807,3 +810,45 @@ def test_the_tank_is_never_overheated():
         h.states["switch.ten"]["last_changed"] = h.now.isoformat()
         h.minute(60)
         assert h.state("switch.ten") == "off"
+
+
+def test_an_update_does_not_switch_the_heaters_off():
+    from engine import resume
+    h = House(kid=20, bed=23, office=23, out=8, soc=97)
+    h.minute(30)
+    assert h.state("switch.kid") == "on"
+    h.set("sensor.kid", 21.9)  # within its hysteresis: a new start would switch it off
+    assert not h.controller.release(h.settings, h.states, h.now.timestamp(), stopping=True)
+    h.controller, h.memory, h.sent = Controller(json.loads(json.dumps(h.controller.data))), Memory(), []
+    h.now += timedelta(minutes=2)
+    resume(h.settings, h.memory, h.controller.data["kept"]["left"], h.now.timestamp())
+    h.minute(20)
+    assert h.state("switch.kid") == "on" and not [x for x in h.sent if x[0] == "switch.kid"]
+    assert not h.controller.release(h.settings, h.states, h.now.timestamp())  # nor when control is switched off
+
+
+def test_a_small_heater_is_left_alone_until_the_room_is_warm():
+    h = House(kid=20, bed=23, office=23, out=8, soc=60)
+    h.settings["rooms"][0]["devices"][0]["keep"] = False
+    h.minute(3)
+    assert h.state("switch.kid") == "on"
+    h.set("sensor.grid", 31000)                 # above the limit
+    h.minute(20)
+    h.set("sensor.grid", 10000)
+    h.now = DAY                                 # the day tariff
+    h.minute(5)
+    h.set("binary_sensor.grid", "off")
+    h.set("sensor.grid", "unavailable")
+    h.minute(20)
+    assert h.state("switch.kid") == "on" and h.sent.count(("switch.kid", "выключить")) == 0
+    h.set("sensor.soc", 9)                      # nearly empty
+    h.minute(2)
+    assert h.state("switch.kid") == "off"
+    h = House(kid=20, bed=23, office=23, out=8, soc=97)
+    h.minute(3)
+    h.set("sensor.kid", 24.5)
+    h.minute(15)
+    assert h.state("switch.kid") == "off"       # warm
+    h.set("switch.kid", "on")                   # by hand: also in a warm room, for as long as it takes
+    h.minute(60 * 9)
+    assert h.state("switch.kid") == "on"

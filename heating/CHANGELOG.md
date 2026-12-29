@@ -1,4 +1,9 @@
 ## 0.20.0
+- Small heaters (up to 1 kW) are left alone: one that is on stays on until the room is warm, through the grid limit,
+  an outage, the day tariff and without breaks, and one switched on by hand is not switched off at all. The only
+  exception is an outage with the battery nearly empty
+- An update or a restart no longer switches the rooms' heaters and air conditioners off: they keep heating and are
+  taken over afterwards.
 - Car charging: the current follows the voltage of its phase and the grid limit, between a lowest and a highest current.
   A step up is 1 A a minute, a step down is answered within 10 seconds. A current set by hand is not exceeded for 2 hours
 - The voltage, current and power of the three phases on the main screen

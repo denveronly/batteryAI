@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from engine import States
+from engine import States, small
 
 ROOM_MAX = 27.0    # no thermostat is ever set higher, whatever the settings say
 FLOOR_MAX = 35.0
@@ -23,6 +23,7 @@ SETTLE = 90        # s a device may take to report the new state
 RELEASED = 5 * 60  # after a stop: how long our own switching off may still be reported
 RESTART = 10 * 60  # a stop no longer than this is an update: the pump mode ordered before it still counts
 OVER_S = 50  # s above the limit before a boiler switched on by hand goes: electric heaters go first
+FOREVER = 10 * 365 * 86400  # s until a person switches it off
 BOILER_REST = 30 * 60  # and so long it is not started again
 PUMP_PAUSE = 5 * 60  # the compressor is not switched on or off more often
 
@@ -224,11 +225,12 @@ class Controller:
                 if before in (None, state) or order and order["wish"] == ("включить" if state == "on" else "выключить") \
                         or ts - self.data["kept"].get("released", {}).get(entity, 0) < RELEASED:
                     continue
-                if manual.get(entity, 0) <= ts:
+                stays = state == "on" and small(device)
+                if stays or manual.get(entity, 0) <= ts:
                     events.append({"what": f"{room['name']}, {TITLES[device['kind']]}", "action": "не трогаем", "result": "изменено не HeatAI",
-                                   "reason": f"кто-то изменил сам, уступаем на {hours:g} ч"})
+                                   "reason": "включён вручную, выключать не будем" if stays else f"кто-то изменил сам, уступаем на {hours:g} ч"})
                 orders.pop(entity, None)
-                manual[entity] = ts + hours * 3600
+                manual[entity] = ts + (FOREVER if stays else hours * 3600)
         return events
 
     def _boiler_by_hand(self, settings: dict[str, Any], plan: dict[str, Any], states: States, ts: float,
@@ -300,7 +302,7 @@ class Controller:
         outage = plan["grid"] == "off"
         if outage and not self.data["outage"]:
             # Saving the battery comes first, but not before a person's word on what runs to the last anyway.
-            last = {d["entity"] for r in settings["rooms"] for d in r["devices"] if d["keep"]}
+            last = {d["entity"] for r in settings["rooms"] for d in r["devices"] if d["keep"] or small(d)}
             last.update(settings["boiler"]["switches"])  # it takes nothing from the battery
             for entity in [e for e in manual if e not in last]:
                 del manual[entity]
@@ -401,23 +403,31 @@ class Controller:
             kept["mode_ours"] = {"wish": order["wish"], "ts": ts}
         return send, events
 
-    def release(self, settings: dict[str, Any], states: States, ts: float) -> list[Target]:
-        """The add-on stops: electric heat it has started must not stay on without supervision.
+    def release(self, settings: dict[str, Any], states: States, ts: float, stopping: bool = False) -> list[Target]:
+        """Control ends: electric heat started here must not stay on without supervision. `stopping`: the add-on itself
+        stops, nearly always for an update of a minute. The rooms' heaters then stay on and are taken over afterwards.
         What is switched off here is remembered, so that a late report of it is not taken for a person."""
         out = []
         electric = {*settings["boiler"]["switches"], *([settings["water"]["ten"]] if settings["water"]["ten"] else []),
                     *(d["entity"] for r in settings["rooms"] for d in r["devices"] if d["control"] and d["kind"] in ("ac", "heater"))}
+        devices = [d for r in settings["rooms"] for d in r["devices"]]
+        rooms, ceramic, left = {d["entity"] for d in devices}, {d["entity"] for d in devices if small(d)}, {}
         names = {e: "Котёл" for e in settings["boiler"]["switches"]}
         names[settings["water"]["ten"]] = "Горячая вода, ТЭН"
         names.update({d["entity"]: f"{r['name']}, {TITLES[d['kind']]}" for r in settings["rooms"] for d in r["devices"]})
         for entity in electric.intersection(self.data["kept"].get("started", [])) - set(self.data["manual"]) \
                 - {e for e, past in self.data["kept"].get("boiler", {}).items() if past["hand"]}:
             state = (states.get(entity) or {}).get("state")
+            if (entity in ceramic or stopping and entity in rooms) and entity != self.data["kept"].get("testing"):
+                if state in ("on", "heat"):
+                    left[entity] = ts
+                continue
             if entity.startswith("switch.") and state == "on":
                 out.append(_switch(names[entity], entity, False, states, "HeatAI остановлен"))
             elif entity.startswith("climate.") and state == "heat":
                 out.append(Target(names[entity], entity, "выключить", False, [("climate", "turn_off", {"entity_id": entity})], "HeatAI остановлен"))
         self.data["kept"]["released"] = {t.entity: ts for t in out}
+        self.data["kept"]["left"] = left
         if self.data["kept"].get("testing"):
             target = _temperature(names.get(self.data["kept"]["testing"], "Пол"), self.data["kept"]["testing"], FLOOR_OFF, FLOOR_MAX, states, "HeatAI остановлен")
             out += [target] if target else []

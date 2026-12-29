@@ -381,6 +381,8 @@ const EN = {
 "термостат": "thermostat",
 "температура": "temperature",
 "Лимит сети": "Grid limit",
+"греет, пока в комнате не станет тепло": "heats until the room is warm",
+"включён вручную, выключать не будем": "switched on by hand, it is left on",
 "Выключено": "Off",
 "Аварийно отключать при": "Emergency cut-off at",
 "Аварийное отключение ТЭН": "Emergency cut-off of the element",

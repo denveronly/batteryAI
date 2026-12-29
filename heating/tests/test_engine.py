@@ -625,7 +625,7 @@ def test_a_patch_adds_a_device_that_says_what_it_is():
 
 def test_a_heater_that_runs_to_the_last_goes_last_at_the_limit():
     def wants(keep, seconds, grid, on="on", memory=None):
-        s = one(keep=keep)  # the limit is 30, the margin 1
+        s = one(keep=keep, kw=1.2)  # the limit is 30, the margin 1
         memory = memory or Memory()
         for at in seconds:
             now = NIGHT + timedelta(seconds=at)
@@ -636,4 +636,4 @@ def test_a_heater_that_runs_to_the_last_goes_last_at_the_limit():
     minutes = lambda n: range(0, n * 60 + 1, 60)  # noqa: E731
     assert not wants(False, minutes(1), 29500) and wants(True, minutes(20), 29500)  # within the margin
     assert wants(True, minutes(2), 31000) and not wants(True, minutes(4), 31000)    # really above it
-    assert not wants(True, [0], 29500, on="off")  # it is not started into the margin
+    assert not wants(True, [0], 28500, on="off")  # it is not started into the margin

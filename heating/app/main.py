@@ -23,7 +23,7 @@ from charger import Charger
 from config import Invalid, Store
 from control import Controller, Target
 from learn import Learner
-from engine import Memory, decisions, kilowatts, number, plan, watch_values
+from engine import Memory, decisions, kilowatts, number, plan, resume, watch_values
 from ha import HAError, HomeAssistant
 
 _LOGGER = logging.getLogger("heating")
@@ -121,6 +121,7 @@ class App:
                 self.memory = Memory(values=saved["values"], rest=saved["rest"], deaf=saved["deaf"])
         except (OSError, ValueError, KeyError, TypeError):
             pass
+        resume(self.store.settings, self.memory, self.controller.data["kept"].get("left", {}), time.time())
         self.learn_path = DATA / "learn.json"
         try:
             self.learner = Learner(json.loads(self.learn_path.read_text(encoding="utf-8")))
@@ -195,9 +196,9 @@ class App:
             result = str(err)
         self.log.action(int(time.time()), target.name, target.wish, target.reason, result)
 
-    async def release(self, states: dict[str, dict[str, Any]], note: str) -> None:
+    async def release(self, states: dict[str, dict[str, Any]], note: str, stopping: bool = False) -> None:
         """Electric heat started here is not left on when nobody looks after it."""
-        targets = self.controller.release(self.store.settings, states, time.time())
+        targets = self.controller.release(self.store.settings, states, time.time(), stopping)
         self.save_control()  # before sending, as in act()
         for target in targets:
             await self.send(target, note)
@@ -316,7 +317,7 @@ class App:
             await self.park_car()
             if self.store.settings["control"]["enabled"]:
                 try:
-                    await self.release(await self.ha.states(), "отправлено перед остановкой")
+                    await self.release(await self.ha.states(), "отправлено перед остановкой", stopping=True)
                 except HAError as err:
                     _LOGGER.warning("Could not release the devices: %s", err)
 
