@@ -415,7 +415,7 @@ const degrees = (device, keys) => keys.map((key) => {
   if (!air) label.title = about;
   return label;
 });
-const newDevice = () => ({ entity: "", kind: "heater", kw: 1, power: "", phase: "", control: true, learn: true, inverter: true, keep: false, window: "", ...Object.fromEntries(Object.keys(EXTRA).map((key) => [key, null])) });
+const newDevice = () => ({ entity: "", kind: "heater", kw: 1, power: "", phase: "", control: true, learn: true, inverter: true, backup: false, fan: "low", keep: false, window: "", ...Object.fromEntries(Object.keys(EXTRA).map((key) => [key, null])) });
 const newRoom = () => ({ name: "", floor: "", icon: "", priority: form.rooms.length + 1, target: 21, minimum: 18, night_boost: 0, primary: false, presence: false, occupied: true, sensors: [], thermostat: "", devices: [] });
 
 function stepper(room, key, title, step, low, high, show) {
@@ -492,7 +492,8 @@ function roomConfig(room, redraw) {
     const shown = temperatures(device), rest = Object.keys(EXTRA).filter((key) => !shown.includes(key) && !key.startsWith("warm_"));
     return el("fieldset", {}, el("legend", { textContent: KINDS[device.kind] }), el("div", { className: "fields" },
       choice(device, "kind", T`Что это`, KINDS), field(device, "entity", T`Чем включается`, E), field(device, "kw", T`Мощность, кВт`), field(device, "power", T`Счётчик мощности`, E),
-      field(device, "window", T`Часы работы`, "text", T`ночной тариф`), flag(device, "control", T`Управлять`), flag(device, "learn", T`Брать измеренную мощность`), flag(device, "inverter", T`Работает от инвертора`),
+      field(device, "window", T`Часы работы`, "text", T`ночной тариф`), flag(device, "control", T`Управлять`), flag(device, "learn", T`Брать измеренную мощность`), flag(device, "inverter", T`Работает от инвертора`), flag(device, "backup", T`Только когда насос не справляется`),
+      device.kind === "ac" && field(device, "fan", T`Скорость вентилятора`, "text", T`не менять`),
       flag(device, "keep", T`Без света греть до последнего`), choice(device, "phase", T`Фаза`, { "": T`не знаю`, a: "A", b: "B", c: "C" })),
       el("details", {}, el("summary", { textContent: T`Редкие температурные условия` }), el("div", { className: "fields" }, degrees(device, rest))),
       el("button", { type: "button", textContent: T`Убрать устройство`, onclick: () => { room.devices.splice(i, 1); draw(); } }));

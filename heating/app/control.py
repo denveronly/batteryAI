@@ -147,6 +147,12 @@ def targets(settings: dict[str, Any], plan: dict[str, Any], states: States, kept
                             data["temperature"] = min(device["setpoint"], ROOM_MAX)
                         out.append(Target(title, entity, "обогрев", None if item.get("state") in ("unavailable", None) else item["state"] == "heat",
                                           [("climate", "set_temperature", data)] if "temperature" in data else [("climate", "set_hvac_mode", data)], device["reason"]))
+                    # Its own target, so that a speed chosen by a person holds like any other choice.
+                    attributes = item.get("attributes") or {}
+                    quiet = next((m for m in attributes.get("fan_modes") or [] if str(m).lower() == device["fan"].lower()), None)
+                    if item.get("state") == "heat" and quiet is not None:
+                        out.append(Target(f"{title}, вентилятор", entity + "#fan", str(quiet), attributes.get("fan_mode") == quiet,
+                                          [("climate", "set_fan_mode", {"entity_id": entity, "fan_mode": quiet})], "чтобы не шумел"))
                 elif entity in kept.get("started", []) and item.get("state") in ("heat", "off"):
                     out.append(Target(title, entity, "выключить", item["state"] == "off",
                                       [("climate", "turn_off", {"entity_id": entity})], device["reason"]))

@@ -734,3 +734,32 @@ def test_a_boiler_switched_on_while_control_was_off_is_a_persons():
     h.set("switch.boiler", "on")
     h.minute(60 * 3)
     assert h.state("switch.boiler") == "on"
+
+
+def test_an_air_conditioner_heats_quietly_and_only_when_needed():
+    s = house()
+    s["rooms"][0]["devices"].append({"entity": "climate.ac", "kind": "ac", "kw": 1.5, "inverter": True, "backup": True, "window": "00:00-23:59"})
+    h = House(settings=validate(s), kid=20, out=5, soc=97)
+    h.states["climate.ac"] = {"state": "off", "attributes": {"fan_mode": "high", "fan_modes": ["auto", "low", "high"], "temperature": 22}}
+
+    def minutes(count):
+        for _ in range(count):
+            h.minute()
+            for entity, wish in h.sent:  # the world does not know these services
+                if entity == "climate.ac":
+                    h.states[entity]["state"] = {"обогрев": "heat", "выключить": "off"}.get(wish, h.states[entity]["state"])
+                    if wish == "low":
+                        h.states[entity]["attributes"]["fan_mode"] = "low"
+            h.sent.clear()
+    minutes(30)
+    assert h.state("climate.ac") == "off"   # the heat pump copes
+    h.set("sensor.out", -12)
+    minutes(30)
+    ac = h.states["climate.ac"]
+    assert ac["state"] == "heat" and ac["attributes"]["fan_mode"] == "low"
+    ac["attributes"]["fan_mode"] = "high"   # a person's choice holds
+    minutes(10)
+    assert ac["attributes"]["fan_mode"] == "high"
+    h.set("binary_sensor.grid", "off")
+    minutes(6)
+    assert ac["state"] == "off"

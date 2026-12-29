@@ -92,6 +92,8 @@ DEVICE: dict[str, Any] = {
     "control": True,                         # false: only shown, never switched
     "learn": True,                           # false: the typed power is used, not the measured one
     "inverter": None,                        # behind the inverter; not said: all but air conditioners
+    "fan": "low",                            # an air conditioner heats with this fan speed; empty = as it is
+    "backup": False,                         # only while the heat pump is off or short of capacity
     "keep": False,                           # runs on battery to the last during an outage
     "window": "",                            # allowed hours; empty = the night tariff
     "on_below": None, "off_above": None,     # own room temperature thresholds instead of the room's goal
@@ -267,6 +269,7 @@ def validate(raw: Any) -> dict[str, Any]:
             if device["phase"] not in ("", "a", "b", "c"):
                 raise Invalid(f"{name}: фаза a, b, c или пусто")
             device["learn"] = _flag(device["learn"])
+            device["fan"], device["backup"] = str(device["fan"] or "").strip()[:30], _flag(device["backup"])
             device["keep"], device["control"] = _flag(device["keep"]), _flag(device["control"])
             device["inverter"] = device["kind"] != "ac" if device["inverter"] in (None, "") else _flag(device["inverter"])
             device["window"] = str(device["window"] or "").replace(" ", "")
