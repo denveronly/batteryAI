@@ -1,0 +1,90 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "app"))
+from charger import Charger  # noqa: E402
+
+RULES = {"min_a": 16, "max_a": 32, "low_v": 175, "spare_v": 3}
+
+
+class Line:
+    """A phase whose voltage sags with the car's current; one tick is 10 s."""
+    def __init__(self, open_v=200.0, ohm=0.5, amps=16.0, base=10.0):
+        self.open, self.ohm, self.amps, self.base = open_v, ohm, amps, base
+        self.car, self.ts, self.charging, self.lost, self.squeezed, self.limit = Charger(), 1e6, True, False, False, 38.0
+        self.lows, self.steps, self.why = [], 0, ""
+
+    @property
+    def volts(self):
+        return self.open - (self.ohm * self.amps if self.charging else 0)
+
+    def run(self, ticks=1):
+        for _ in range(ticks):
+            kw = self.amps * self.volts / 1000 if self.charging else 0.0
+            order, self.why = self.car.step(RULES, self.amps, None if self.lost else self.volts, kw, self.base + kw, self.limit, self.squeezed, self.ts)
+            if order is not None:
+                self.steps += 1
+                self.amps = order
+            assert self.amps <= 32
+            self.lows.append(self.volts)
+            self.ts += 10
+        return self.amps
+
+
+def test_rises_slowly_to_the_maximum_on_a_good_phase():
+    line = Line(open_v=225)
+    assert line.run(18) <= 19
+    assert line.run(200) == 32
+
+
+def test_the_phase_stays_above_the_threshold():
+    line = Line(open_v=189, ohm=0.5)
+    line.run(400)
+    assert 16 <= line.amps < 22 and min(line.lows) >= 175
+    line.steps = 0
+    line.run(360)
+    assert line.steps <= 2  # an hour without hunting
+
+
+def test_a_sag_of_the_city_grid_is_answered_at_once():
+    line = Line(open_v=215, ohm=0.5)
+    line.run(300)
+    assert line.amps == 32
+    line.open = 191               # 175 V at 32 A
+    line.run(3)
+    assert line.volts >= 178 and line.amps < 30
+    line.open = 170               # low without the car as well: the minimum, no pause
+    assert line.run(3) == 16
+
+
+def test_limit_heating_and_lost_meter():
+    line = Line(open_v=225, base=30)
+    line.run(300)
+    assert 28 < line.amps + 30 and line.base + line.amps * line.volts / 1000 <= 38
+    line.base = 33
+    line.run(3)
+    assert line.base + line.amps * line.volts / 1000 <= 38
+    line = Line(open_v=225, amps=30)
+    line.squeezed = True
+    assert line.run(80) == 16
+    line = Line(open_v=225, amps=30)
+    line.run(2)
+    line.lost = True
+    assert line.run(5) == 16
+
+
+def test_a_persons_current_is_not_exceeded_for_two_hours():
+    line = Line(open_v=225, amps=20)
+    line.run(20)
+    line.amps = 18.0
+    assert line.run(600) == 18
+    line.open = 183               # but it still goes down when the phase is low
+    assert line.run(5) == 16
+    line.open = 225
+    assert line.run(400) > 25
+
+
+def test_a_car_that_does_not_charge_starts_from_the_minimum():
+    line = Line(open_v=225, amps=32)
+    line.charging = False
+    assert line.run(2) == 16
