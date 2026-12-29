@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GeneratorAI</title>
+<link rel="stylesheet" href="static/style.css?v=010">
+<script>try { const t = localStorage.getItem("generatorai-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
+</head>
+<body>
+<header>
+  <h1>GeneratorAI <small id="version"></small></h1>
+  <nav>
+    <a href="#now">Сейчас</a><a href="#hours">Часы</a><a href="#fuel">Топливо</a><a href="#events">События</a><a href="#settings">Настройки</a>
+  </nav>
+  <button type="button" id="theme" title="Сменить тему">Авто</button>
+</header>
+<div id="error" class="note error" role="alert" hidden></div>
+<main id="view"><p class="muted">Загрузка…</p></main>
+<script src="static/vendor/chart.umd.js?v=010"></script>
+<script src="static/app.js?v=010"></script>
+</body>
+</html>
