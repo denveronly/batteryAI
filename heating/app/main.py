@@ -20,6 +20,7 @@ from aiohttp import web
 
 import fans
 import history
+import pumps
 from charger import Charger
 from config import Invalid, Store
 from control import Controller, Target
@@ -153,6 +154,11 @@ class App:
         self.stages: dict[str, int | None] = {}  # the last known speed of the heat exchanger
         self.fan_lock = asyncio.Lock()
         self.car, self.car_reason, self.car_way = Charger(), "", ""
+        self.pumps_path, self.pump_report = DATA / "pumps.json", []
+        try:
+            self.pump_data = json.loads(self.pumps_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.pump_data = {}
         self.trip_path = DATA / "alarm.json"
         try:
             self.trip = json.loads(self.trip_path.read_text(encoding="utf-8"))
@@ -179,6 +185,7 @@ class App:
                     self.save(self.learn_path, self.learner.data)
                 self.log.record_climate(int(time.time()), self.climates(), self.states)
                 await self.guard_water()
+                await self.run_pumps()
                 if self.store.settings["control"]["enabled"]:
                     await self.act()
                 elif self.controller.pause():
@@ -191,6 +198,20 @@ class App:
             except Exception:  # the loop must survive one bad reading
                 self.error = "Ошибка расчёта, подробности в журнале аддона"
                 _LOGGER.exception("Planning failed")
+
+    async def run_pumps(self) -> None:
+        settings, before = self.store.settings, json.dumps(self.pump_data)
+        ruled = settings["control"]["enabled"] and settings["control"]["pumps"]
+        data = self.pump_data if ruled else copy.deepcopy(self.pump_data)  # shown, but no order is remembered as given
+        orders, self.pump_report = pumps.step(settings["pumps"], number(self.states, settings["water"]["temp"]), self.states, datetime.now(self.zone), data)
+        if not ruled:
+            return
+        if json.dumps(data) != before:
+            self.save(self.pumps_path, data)
+        for o in orders:
+            service = "turn_on" if o["on"] else "turn_off"
+            await self.send(Target(o["name"], o["entity"], "включить" if o["on"] else "выключить", o["on"],
+                                   [(o["entity"].split(".")[0], service, {"entity_id": o["entity"]})], o["reason"]))
 
     async def guard_water(self) -> None:
         """The emergency cut-off of the hot water element. It does not ask who is in control."""
@@ -360,7 +381,7 @@ class App:
             "version": VERSION, "error": self.error or self.store.error,
             "plan": self.result, "banya": self.store.settings["banya"]["occupied"], "log": self.log.recent(), "actions": self.log.actions(),
             "control": self.store.settings["control"]["enabled"],
-            "water_trip": self.trip, "phases": self.phases(), "car": self.car_report(),
+            "water_trip": self.trip, "pumps": {"ruled": self.store.settings["control"]["pumps"], "items": self.pump_report}, "phases": self.phases(), "car": self.car_report(),
             "views": self.views(), "english": self.store.settings["english"],
             "fans": fans.report(self.store.settings, self.states, self.stages),
             "learned": self.learner.report(self.store.settings),

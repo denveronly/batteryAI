@@ -62,11 +62,17 @@ DEFAULTS: dict[str, Any] = {
         "alarm_on": True, "alarm": 75.0,  # the emergency cut-off: works also while HeatAI is not in control
         "inverter": "", "inverter_kw": 3.8,  # load of the inverter the element hangs on: start only below this
     },
+    # The hot water pumps. Motion lets the water circulate only within its hours.
+    "pumps": {"circulation": "", "circulation_times": "07:30-08:30, 20:00-21:30",
+              "motion": "", "motion_weekdays": "07:00-09:30", "motion_weekend": "07:00-10:30", "motion_min": 7.0,
+              "tank": "", "tank_off": 67.0,        # one that is filling the tank stops when the tank has reached this
+              "tank_hot": 78.0, "tank_min": 40.0,  # a tank this hot gives its heat away for so many minutes
+              "tank_evening": "18:00", "tank_evening_from": 75.0},
     # A car charger with an adjustable current. The current follows the voltage of its phase and the grid limit.
     "charger": {"current": "", "power": "", "phase": "b", "min_a": 16.0, "max_a": 32.0, "mid_a": 20.0, "rise_a": 2.0,
                 "low_v": 175.0, "spare_v": 5.0, "back_v": 3.0},
     # Nothing is ever switched while enabled is false, except for the emergency cut-off of the hot water.
-    "control": {"enabled": False, "thermostats": True, "heat_pump": True, "boiler": False, "banya": False, "water": False, "charger": False, "manual_hours": 2.0},
+    "control": {"enabled": False, "thermostats": True, "heat_pump": True, "boiler": False, "banya": False, "water": False, "charger": False, "pumps": False, "manual_hours": 2.0},
     # Measured power replaces the typed one; tests switch an unknown device on for a few minutes.
     "learn": {"apply": True, "tests": True},
     "ramp_min": 5,               # electric heaters are switched on one at a time, this far apart
@@ -191,7 +197,7 @@ def validate(raw: Any) -> dict[str, Any]:
     for key in ("eco_option", "run_option"):
         hp[key] = str(hp[key]).strip()[:40]
     control = s["control"]
-    for key in ("enabled", "thermostats", "heat_pump", "boiler", "banya", "water", "charger"):
+    for key in ("enabled", "thermostats", "heat_pump", "boiler", "banya", "water", "charger", "pumps"):
         control[key] = _flag(control[key])
     control["manual_hours"] = _number(control["manual_hours"], "Уступать ручным изменениям", 0, 48)
     water = s["water"]
@@ -208,6 +214,20 @@ def validate(raw: Any) -> dict[str, Any]:
     water["alarm"] = max(water["alarm"], water["max"] + 2)  # not below what normal heating reaches
     if water["evening_below"] >= water["evening_to"]:
         raise Invalid("Горячая вода: вечером греть нужно выше, чем порог включения")
+    pumps = s["pumps"]
+    for key in ("circulation", "motion", "tank"):
+        pumps[key] = _entity(pumps[key], "Насосы горячей воды")
+    pumps["circulation_times"] = ", ".join(str(pumps["circulation_times"] or "").replace(";", ",").replace(" ", "").strip(",").split(","))
+    for key in ("motion_weekdays", "motion_weekend"):
+        pumps[key] = str(pumps[key] or "").replace(" ", "")
+    for window in (*filter(None, pumps["circulation_times"].split(", ")), pumps["motion_weekdays"], pumps["motion_weekend"]):
+        if window and not WINDOW.match(window):
+            raise Invalid("Насосы горячей воды: часы нужны в виде 07:30-08:30")
+    pumps["tank_evening"] = str(pumps["tank_evening"] or "").strip()
+    if pumps["tank_evening"] and not WINDOW.match(f"{pumps['tank_evening']}-00:00"):
+        raise Invalid("Насосы горячей воды: время нужно в виде 18:00")
+    for key, low, high in (("motion_min", 1, 120), ("tank_min", 1, 240), ("tank_off", 30, 90), ("tank_hot", 40, 95), ("tank_evening_from", 30, 95)):
+        pumps[key] = _number(pumps[key], "Насосы горячей воды", low, high)
     car = s["charger"]
     for key in ("current", "power"):
         car[key] = _entity(car[key], "Зарядка машины")

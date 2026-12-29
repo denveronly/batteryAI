@@ -1,3 +1,7 @@
+## 0.22.0
+- Hot water: the recirculation pump by hours and by motion, and the tank's pump, which gives heat away when the tank is
+  very hot. Off until switched on in Settings, What to control. A pump switched by hand stays so until the next change
+
 ## 0.21.1
 - The panel shows the real version instead of "dev"
 

@@ -535,9 +535,11 @@ const GENERAL = [
     ["outlet", T`Температура подачи`, E], ["setpoint", T`Уставка подачи`, E], ["lag", T`Не хватает, если подача ниже уставки на, °`], ["lag_min", T`и это длится дольше, мин`],
     ["collector", T`Температура коллектора`, E], ["collector_below", T`Насос стоит: водяной пол выключать, если в коллекторе ниже, °`], ["collector_min", T`и там холодно дольше, мин`]]],
   [T`Электрокотёл`, "boiler", [["switches", T`Выключатели, через запятую`, E], ["stage_switches", T`Выключатели ступеней по порядку`, E], ["power", T`Мощность`, E], ["stages_kw", T`Мощность ступеней, кВт, через запятую`], ["night_below", T`Подключать ночью, если на улице холоднее, °`], ["need_both", T`Нужно и то и другое: холодно и батарея не успевает`, YES], ["by_day", T`Днём, если комната холоднее минимума`, YES]]],
+  [T`Насосы горячей воды`, "pumps", [["circulation", T`Насос рециркуляции`, E], ["circulation_times", T`Рециркуляция, часы через запятую`, "text"], ["motion", T`Датчик движения в ванной`, E], ["motion_weekdays", T`По движению в будни, часы`, "text"], ["motion_weekend", T`По движению в выходные, часы`, "text"], ["motion_min", T`После движения работать, мин`],
+    ["tank", T`Насос бака`, E], ["tank_off", T`Насос бака выключать, когда бак нагрет до, °`], ["tank_hot", T`Насос бака включать, если бак горячее, °`], ["tank_min", T`и работать, мин`], ["tank_evening", T`Вечером проверять бак в`, "text"], ["tank_evening_from", T`и включать насос, если бак горячее, °`]]],
   [T`Зарядка машины`, "charger", [["current", T`Ток зарядки`, E], ["power", T`Мощность`, E], ["phase", T`Фаза a, b или c`, "text"], ["min_a", T`Ток от, А`], ["max_a", T`Ток до, А`], ["low_v", T`Фаза не ниже, В`], ["spare_v", T`Начинать снижать раньше на, В`], ["mid_a", T`Сначала снижать до, А`], ["rise_a", T`Прибавлять в минуту, А`], ["back_v", T`Запас, чтобы прибавлять, В`]]],
   [T`Дровяной котёл`, "wood", [["temp", T`Температура котла`, E], ["above", T`Работает, если теплее, °`]]],
-  [T`Чем управлять`, "control", [["thermostats", T`Термостаты`, YES], ["heat_pump", T`Тепловой насос`, YES], ["boiler", T`Электрокотёл`, YES], ["banya", T`Насос бани`, YES], ["water", T`ТЭН горячей воды`, YES], ["charger", T`Ток зарядки машины`, YES],
+  [T`Чем управлять`, "control", [["thermostats", T`Термостаты`, YES], ["heat_pump", T`Тепловой насос`, YES], ["boiler", T`Электрокотёл`, YES], ["banya", T`Насос бани`, YES], ["water", T`ТЭН горячей воды`, YES], ["charger", T`Ток зарядки машины`, YES], ["pumps", T`Насосы горячей воды`, YES],
     ["manual_hours", T`Ручные изменения не трогать, ч`]]],
   [T`Измерение мощности`, "learn", [["apply", T`Брать измеренное вместо введённого`, YES], ["tests", T`Ненадолго включать, чтобы измерить`, YES]]],
   [T`Батарея`, "battery", [["power", T`Мощность батареи (плюс = заряд)`, E], ["load", T`Нагрузка дома через инвертор`, E], ["capacity_kwh", T`Ёмкость, кВт·ч`],
@@ -668,7 +670,8 @@ function waterPanel() {
   return [el("div", { className: "facts" }, fact("shield", T`Аварийное отключение`, !w.guarded ? T`Выключено` : w.alarm ? T`Сработало` : T`Норма`,
       `${w.guarded ? w.alarm ? `${capital(w.alarm)}. ` : T`Отключит ТЭН при ${deg(w.alarm_at)}, при потере или зависании датчика, даже если управление HeatAI выключено. ` : ""}${last}`, Boolean(w.alarm)),
     fact("water_floor", T`Бак`, deg(w.temperature), w.want ? T`Греем до ${deg(w.goal)}` : ""),
-    fact("boiler", T`ТЭН`, w.want ? T`Греть` : T`Не греть`, `${w.running == null ? T`Нет связи` : w.running ? T`Сейчас работает` : T`Сейчас выключен`}. ${capital(w.reason)}`, w.want)), waterForm];
+    fact("boiler", T`ТЭН`, w.want ? T`Греть` : T`Не греть`, `${w.running == null ? T`Нет связи` : w.running ? T`Сейчас работает` : T`Сейчас выключен`}. ${capital(w.reason)}`, w.want),
+    ...data.pumps.items.map((p) => fact("pump", tr(p.name), p.running == null ? T`Нет связи` : p.running ? T`Работает` : T`Стоит`, `${data.pumps.ruled ? "" : T`HeatAI не управляет. `}${capital(p.reason)}`, p.running))), waterForm];
 }
 // Ventilation run by hand. The heat exchanger has no speed sensor: its speed is read from the power of its socket.
 let pressing = "";  // one unit at a time; it takes some seconds to answer
