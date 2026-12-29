@@ -62,7 +62,7 @@ DEFAULTS: dict[str, Any] = {
         "inverter": "", "inverter_kw": 3.8,  # load of the inverter the element hangs on: start only below this
     },
     # A car charger with an adjustable current. The current follows the voltage of its phase and the grid limit.
-    "charger": {"current": "", "power": "", "phase": "b", "min_a": 16.0, "max_a": 32.0, "low_v": 175.0, "spare_v": 3.0},
+    "charger": {"current": "", "power": "", "phase": "b", "min_a": 16.0, "max_a": 32.0, "low_v": 175.0, "spare_v": 5.0},
     # Nothing is ever switched while enabled is false, except for the emergency cut-off of the hot water.
     "control": {"enabled": False, "thermostats": True, "heat_pump": True, "boiler": False, "banya": False, "water": False, "charger": False, "manual_hours": 2.0},
     # Measured power replaces the typed one; tests switch an unknown device on for a few minutes.

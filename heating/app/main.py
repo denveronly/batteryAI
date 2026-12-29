@@ -296,6 +296,9 @@ class App:
         grid = self.store.settings["grid"]
         rows = [{"name": p.upper(), "volts": number(self.states, grid[f"volts_{p}"]), "amps": number(self.states, grid[f"amps_{p}"]),
                  "kw": kilowatts(self.states, grid[f"phase_{p}"]) if grid[f"phase_{p}"] else None} for p in "abc"]
+        missing, total = [r for r in rows if r["kw"] is None], kilowatts(self.states, grid["power"]) if grid["power"] else None
+        if len(missing) == 1 and total is not None:  # the meter gives the total and two phases
+            missing[0]["kw"] = total - sum(r["kw"] for r in rows if r["kw"] is not None)
         return [r for r in rows if any(r[k] is not None for k in ("volts", "amps", "kw"))]
 
     def car_report(self) -> dict[str, Any] | None:
@@ -306,7 +309,21 @@ class App:
                 "phase": rules["phase"].upper(), "min_a": rules["min_a"], "max_a": rules["max_a"], "low_v": rules["low_v"],
                 "ruled": self.car_ruled(), "reason": self.car_reason}
 
+    def log_settings(self) -> None:
+        """What is ruled from the start, so that the add-on's log shows whether imported settings were taken."""
+        s = self.store.settings
+        water, car, control = s["water"], s["charger"], s["control"]
+        _LOGGER.info("HeatAI %s: control %s, %d rooms, limit %s kW", os.environ.get("HEATING_VERSION", "dev"),
+                     "on" if control["enabled"] else "off", len(s["rooms"]), s["grid"]["limit_kw"])
+        _LOGGER.info("Hot water: %s, element %s, at night below %s, cut-off at %s (%s)", "ruled" if control["water"] else "not ruled",
+                     water["ten"] or "-", water["night_below"], water["alarm"], "on" if water["alarm_on"] else "off")
+        _LOGGER.info("Car: %s, %s, %s-%s A, phase %s not below %s V, lowered from %s V", "ruled" if control["charger"] else "not ruled",
+                     car["current"] or "-", car["min_a"], car["max_a"], car["phase"], car["low_v"], car["low_v"] + car["spare_v"])
+        if self.store.error:
+            _LOGGER.warning("Settings: %s", self.store.error)
+
     async def run(self, app: web.Application):
+        self.log_settings()
         async with aiohttp.ClientSession() as session:
             self.ha = HomeAssistant(session)
             tasks = [asyncio.create_task(self.loop()), asyncio.create_task(self.car_loop())]

@@ -6,7 +6,9 @@
   taken over afterwards.
 - Car charging: the current follows the voltage of its phase and the grid limit, between a lowest and a highest current.
   A step up is 1 A a minute, a step down is answered within 10 seconds. A current set by hand is not exceeded for 2 hours
-- The voltage, current and power of the three phases on the main screen
+- The voltage, current and power of the three phases on the main screen. A third phase the meter does not report is
+  worked out from the total
+- The add-on's log says at the start which settings are in effect for hot water and the car
 - Hot water: an emergency cut-off of the element with its state on the Hot water tab. It works also while HeatAI is not
   in control
 
