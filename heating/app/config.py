@@ -336,7 +336,7 @@ def _view(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def patched(settings: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
-    """Changes only what the patch names: groups by key, rooms by name, devices by entity."""
+    """Changes only what the patch names: groups by key, rooms by name, devices by entity. A device with a kind may be new."""
     out = _merge(settings, {k: v for k, v in patch.items() if k not in ("rooms", "views", "english")})
     if isinstance(patch.get("english"), dict):
         out["english"] = {**out["english"], **patch["english"]}
@@ -349,7 +349,11 @@ def patched(settings: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
             continue  # renamed or removed in the panel: that choice stays
         room.update({k: v for k, v in change.items() if k != "devices"})
         for device in change.get("devices") or []:
-            next((d for d in room["devices"] if d["entity"] == device.get("entity")), {}).update(device)
+            known = next((d for d in room["devices"] if d["entity"] == device.get("entity")), None)
+            if known is not None:
+                known.update(device)
+            elif device.get("kind") and device.get("entity") not in {d["entity"] for r in out["rooms"] for d in r["devices"]}:
+                room["devices"].append(dict(device))  # a new one says what it is
     return out
 
 

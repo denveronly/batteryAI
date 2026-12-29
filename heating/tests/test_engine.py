@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "app"))
 import history  # noqa: E402
-from config import Invalid, Store, validate  # noqa: E402
+from config import Invalid, Store, patched, validate  # noqa: E402
 from engine import Memory, in_window, is_on, plan, watch_values  # noqa: E402
 
 TZ = timezone(timedelta(hours=2))
@@ -613,3 +613,11 @@ def test_an_air_conditioner_behind_the_inverter():
     ours, theirs = ac(), ac(control=False, inverter=True)
     assert device(theirs)["want"] and "только учитывает" in device(theirs)["reason"]
     assert theirs["planned_kw"] == ours["planned_kw"]
+
+
+def test_a_patch_adds_a_device_that_says_what_it_is():
+    s = settings()
+    new = {"entity": "climate.ac", "kind": "ac", "kw": 1.2, "inverter": True, "backup": True}
+    out = validate(patched(s, {"rooms": [{"name": "Kid", "devices": [new, {"entity": "switch.gone", "kw": 3}, {"entity": "switch.bed", "kind": "heater"}]}]}))
+    assert [d["entity"] for d in out["rooms"][0]["devices"]] == ["switch.kid", "climate.ac"]
+    assert out["rooms"][0]["devices"][1]["fan"] == "low" and out["rooms"][0]["devices"][1]["inverter"]

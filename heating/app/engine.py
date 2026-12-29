@@ -567,7 +567,7 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
                 why = "никто не живёт, минимум есть" if not room["occupied"] else why
             elif device["backup"] and not short and hp_on is not False:
                 why = "тепловой насос справляется"
-            elif not allowed and not (kind == "ac" and short):
+            elif not allowed and not (kind == "ac" and (short or device["backup"])):
                 why = "не его часы" if device["window"] else "дневной тариф, минимум есть"
             elif device["outdoor_max"] is not None and (outdoor is None or outdoor > device["outdoor_max"]):
                 why = f"на улице теплее {device['outdoor_max']:g}°"

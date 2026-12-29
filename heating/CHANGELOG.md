@@ -1,3 +1,6 @@
+## 0.18.1
+- import_settings can add a new device to a room
+
 ## 0.18.0
 - Each device says whether it runs behind the inverter (Settings, rooms)
 - A device that HeatAI does not control is shown as it is, and its power is counted in the limit
