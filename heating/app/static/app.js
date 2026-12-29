@@ -529,7 +529,7 @@ function roomConfig(room, redraw) {
 const YES = "yes";
 const GENERAL = [
   [T`Тариф`, "tariff", [["night", T`Ночной тариф`, "text"], ["night_price", T`Цена ночью`], ["day_price", T`Цена днём`]]],
-  [T`Сеть`, "grid", [["limit_kw", T`Лимит, кВт`], ["margin_kw", T`Запас до лимита, кВт`], ["phase_limit_kw", T`Лимит на фазу, кВт`], ["power", T`Потребление от сети`, E],
+  [T`Сеть`, "grid", [["limit_kw", T`Лимит, кВт`], ["margin_kw", T`Запас до лимита, кВт`], ["phase_limit_kw", T`Лимит на фазу, кВт`], ["phase_limit_a", T`Вводной автомат, А на фазу`], ["power", T`Потребление от сети`, E],
     ["phase_a", T`Фаза A`, E], ["phase_b", T`Фаза B`, E], ["phase_c", T`Фаза C (можно пусто)`, E], ...["a", "b", "c"].flatMap((p) => [[`volts_${p}`, T`Напряжение фазы ${p.toUpperCase()}`, E], [`amps_${p}`, T`Ток фазы ${p.toUpperCase()}`, E]]), ["status", T`Есть ли сеть (on/off)`, E], ["soc", T`Заряд батареи`, E]]],
   [T`Тепловой насос`, "heat_pump", [["switch", T`Включение`, E], ["power", T`Мощность`, E], ["max_kw", T`Максимум, кВт`], ["run_kw", T`Обычно берёт, кВт`], ["eco_kw", T`В экономии берёт, кВт`], ["mode", T`Режим насоса`, E], ["eco_option", T`Название экономного режима`, "text"], ["run_option", T`Обычный режим, если свой неизвестен`, "text"], ["levels_kw", T`На графике: ECO до, Normal до, кВт`],
     ["outlet", T`Температура подачи`, E], ["setpoint", T`Уставка подачи`, E], ["lag", T`Не хватает, если подача ниже уставки на, °`], ["lag_min", T`и это длится дольше, мин`],
@@ -557,7 +557,8 @@ function renderSettings(message = "") {
     el("fieldset", {}, el("legend", { textContent: T`Вид панели` }), el("div", { className: "actions" },
       el("div", { className: "switch", role: "group", ariaLabel: T`Вид панели` }, [["glass", "Glass"], ["classic", "Classic"]].map(([value, name]) =>
         el("button", { type: "button", className: LOOK === value ? "on" : "", ariaPressed: String(LOOK === value), textContent: name,
-          onclick: () => { try { localStorage.setItem("look", value); } catch { /* stays as it is */ } location.reload(); } }))), el("span", { className: "muted small", textContent: T`Запоминается в этом браузере.` }))),
+          onclick: () => { try { localStorage.setItem("look", value); } catch { /* stays as it is */ } location.reload(); } }))), el("span", { className: "muted small", textContent: T`Запоминается в этом браузере.` })),
+      el("p", { className: "muted small", textContent: `HeatAI, ${T`Версия ${version || "?"}`}` })),
     el("fieldset", {}, el("legend", { textContent: T`Комнаты: названия и сущности` }), el("p", { className: "muted small", textContent: T`Температуры меняются на вкладке «Дом»: нажмите на комнату.` }),
       form.rooms.map((r) => roomConfig(r, renderSettings)),
       el("button", { type: "button", className: "primary", textContent: T`Добавить комнату`, onclick: () => { addRoom(); renderSettings(T`Заполните новую комнату и нажмите «Сохранить».`); } })),
@@ -752,11 +753,20 @@ function learned() {
       `${tr(d.room)}, ${(KINDS[d.kind] || d.kind)}`, el("br"), el("span", { className: "muted small", textContent: state(d) })))));
 }
 function showError(text) { $("error").hidden = !text; $("error").textContent = tr(text || ""); }
+let version = null;  // the one this page was opened with
+function renderVersion() {
+  version ??= data.version;
+  $("version").textContent = `v${version}`;
+  if (data.version === version) return;
+  if ($("settings").hidden && !openRoom) return location.reload();  // nothing is being typed
+  $("stale").replaceChildren(T`Установлена новая версия ${data.version}.`, " ", el("button", { type: "button", textContent: T`Обновить страницу`, onclick: () => location.reload() }));
+  $("stale").hidden = false;
+}
 async function refresh() {
   try {
     data = await (await fetch("api/status")).json();
     NAMES = data.english || {};
-    showError(data.error); renderControl(); renderHome(); renderLog(); renderViews();
+    showError(data.error); renderVersion(); renderControl(); renderHome(); renderLog(); renderViews();
   } catch { showError(T`Панель не получает данные от аддона.`); }
 }
 async function showTab(tab, title = null) {

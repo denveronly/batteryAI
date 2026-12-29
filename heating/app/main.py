@@ -251,7 +251,8 @@ class App:
     async def drive_car(self) -> None:
         settings = self.store.settings
         rules, grid = settings["charger"], settings["grid"]
-        names = {"a": rules["current"], "kw": rules["power"], "v": grid[f"volts_{rules['phase']}"], "total": grid["power"]}
+        names = {"a": rules["current"], "kw": rules["power"], "v": grid[f"volts_{rules['phase']}"], "total": grid["power"],
+                 "phase_a": grid[f"amps_{rules['phase']}"]}
         items = await asyncio.gather(*(self.ha.state(e) for e in names.values() if e))
         states = {item["entity_id"]: item for item in items if item}
         self.states.update(states)  # the panel shows what the decision was made on
@@ -261,7 +262,8 @@ class App:
         before = number(states, names["a"])
         order, why = self.car.step(rules, before, volts, kilowatts(states, names["kw"]) if names["kw"] else None,
                                    kilowatts(states, names["total"]), grid["limit_kw"], squeezed, time.time(),
-                                   settings["control"]["manual_hours"] * 3600)
+                                   settings["control"]["manual_hours"] * 3600,
+                                   number(states, names["phase_a"]) if names["phase_a"] else None, grid["phase_limit_a"])
         self.car_reason = why
         if order is None:
             return

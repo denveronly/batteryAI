@@ -23,6 +23,7 @@ DEFAULTS: dict[str, Any] = {
         "status": "", "soc": "",
         "limit_kw": None,        # total import that must not be exceeded
         "phase_limit_kw": None,  # the same for each phase
+        "phase_limit_a": None,   # the main breaker: the car gives way when its phase carries more
         "margin_kw": 1.5,        # kept free below the limit
     },
     "outdoor": [],               # entity ids; the median is used
@@ -165,6 +166,7 @@ def validate(raw: Any) -> dict[str, Any]:
         grid[key] = _entity(grid[key], "Сеть")
     grid["limit_kw"] = _number(grid["limit_kw"], "Лимит сети", 1, 200, optional=True)
     grid["phase_limit_kw"] = _number(grid["phase_limit_kw"], "Лимит фазы", 1, 100, optional=True)
+    grid["phase_limit_a"] = _number(grid["phase_limit_a"], "Предел тока фазы", 6, 400, optional=True)
     grid["margin_kw"] = _number(grid["margin_kw"], "Запас", 0, 20)
 
     s["outdoor"] = _entities(s["outdoor"], "Наружная температура")

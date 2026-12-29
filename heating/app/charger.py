@@ -29,7 +29,8 @@ class Charger:
     past: tuple[float, float] | None = field(default=None)  # V and A before the last step down
 
     def step(self, rules: dict[str, Any], now_a: float | None, volts: float | None, kw: float | None, total: float | None,
-             limit: float | None, squeezed: bool, ts: float, manual_s: float = 7200.0) -> tuple[float | None, str]:
+             limit: float | None, squeezed: bool, ts: float, manual_s: float = 7200.0,
+             phase_a: float | None = None, phase_max: float | None = None) -> tuple[float | None, str]:
         """Returns the current to set, or None to leave it, and why. `squeezed`: heating has no room in the limit."""
         if now_a is None:
             return None, "нет связи с зарядкой"
@@ -82,6 +83,8 @@ class Charger:
             return to(low, why) if ts - self.down_ts >= NEXT_S else (None, "ждём, что покажет напряжение")
         if total is not None and limit is not None and total > limit:
             return to(now_a - ceil((total - limit) * 1000 / volts) - 1, f"превышен лимит сети: {total:.1f} из {limit:g} кВт")
+        if phase_a is not None and phase_max is not None and phase_a > phase_max:
+            return to(now_a - ceil(phase_a - phase_max) - 1, f"на фазе {phase_a:.0f} А, предел {phase_max:g} А")
         if squeezed:
             return to(now_a - 2, "место в лимите нужно отоплению") if ts - self.step_ts >= RISE_S else (None, "место в лимите нужно отоплению")
         if now_a >= top:
@@ -93,4 +96,6 @@ class Charger:
             return None, f"фаза {volts:.0f} В, больше не прибавляем"
         if total is not None and limit is not None and total + (rise + 1) * volts / 1000 > limit:
             return None, "лимит сети почти выбран"
+        if phase_a is not None and phase_max is not None and phase_a + rise + 1 > phase_max:
+            return None, "ток фазы почти на пределе"
         return to(now_a + rise, f"фаза {volts:.0f} В, прибавляем")

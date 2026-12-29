@@ -91,3 +91,12 @@ def test_a_car_that_does_not_charge_starts_from_the_minimum():
     line = Line(open_v=225, amps=32)
     line.charging = False
     assert line.run(2) == 16
+
+
+def test_the_car_gives_way_when_its_phase_carries_more_than_the_breaker():
+    car, amps, others = Charger(), 30.0, 38.0
+    for tick in range(200):
+        order, _ = car.step(RULES, amps, 200.0, 6.0, 20.0, 38.0, False, 1e6 + tick * 10, 7200, amps + others, 63.0)
+        amps = order or amps
+        assert tick < 1 or amps + others <= 63
+    assert amps > 21
