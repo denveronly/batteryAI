@@ -20,6 +20,7 @@ HEATER_PROOF_H, HEATER_MAX_H, HEATER_REST = 1.5, 4, 30 * 60
 PEAK_S = 5 * 60
 OVER_LAST = 3 * 60  # s above the limit before a heater that runs to the last goes too: the others go first
 LIMIT_REST = 15 * 60  # s what the limit has switched off stays off, so that it does not click
+WATER_PROOF_H = 2.0  # h the element may run while the tank's sensor does not move
 WATER_LAST = 150  # min of the night tariff left when the tank no longer waits for the battery
 WATER_BACK = 5.0  # the tank is heated again when it is this much below the goal
 FLOOR_OVER = 1.0  # floors store heat at night until the room is this much above its goal
@@ -58,6 +59,7 @@ class Memory:
     rest: dict[str, float] = field(default_factory=dict)  # heaters that take a break, until when
     deaf: dict[str, float] = field(default_factory=dict)  # heaters stopped as the sensor did not react, since when
     values: dict[str, list[float]] = field(default_factory=dict)  # room sensors: [value, since]
+    water_deaf: float | None = None  # the tank's temperature that did not move while the element ran
     water: str = ""  # why the hot water is being heated now
     returns: float | None = None  # the planned end of this outage, kept when the schedule moves on
     level: int = 0  # how far heating is cut in this outage
@@ -684,13 +686,19 @@ def _heater_unsafe(room: dict[str, Any], entity: str, states: States, now: datet
     return f"перерыв после {HEATER_MAX_H} ч работы" if ts < memory.rest.get(entity, 0) else ""
 
 
+def _since_change(states: States, entity: str, now: datetime) -> float:
+    """Hours since the state of an entity changed; 0 when it is not known."""
+    stamp = (states.get(entity) or {}).get("last_changed")
+    return (now - datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))).total_seconds() / 3600 if stamp else 0.0
+
+
 def _water(settings: dict[str, Any], states: States, now: datetime, memory: Memory, power: dict[str, Any],
            budget: Budget, grid_on: bool) -> dict[str, Any]:
     """The element of the hot water tank: last in line for the power, after all the rooms."""
     rules = settings["water"]
     temperature, running = number(states, rules["temp"]), is_on(states, rules["ten"])
     pv, load, soc = kilowatts(states, rules["pv"]), kilowatts(states, rules["inverter"]), power["soc"]
-    out = {"temperature": temperature, "running": running, "want": False, "goal": rules["max"], "reason": ""}
+    out = {"temperature": temperature, "running": running, "want": False, "goal": rules["max"], "reason": "", "hard": False}
     was, memory.water = memory.water, ""
     going = bool(was and running)
 
@@ -705,10 +713,17 @@ def _water(settings: dict[str, Any], states: States, now: datetime, memory: Memo
     elif inside("evening"):
         mode, goal, start = "вечерний догрев", min(rules["evening_to"], rules["max"]), rules["evening_below"]
     out["goal"] = goal
+    still = min(_since_change(states, rules["ten"], now), _since_change(states, rules["temp"], now)) if running else 0.0
+    # "hard": off at once, whoever has switched it on.
     if temperature is None:
-        out["reason"] = "нет температуры бака, не греем"
+        out.update(reason="нет температуры бака, не греем", hard=True)
     elif temperature >= rules["max"]:
-        out["reason"] = f"бак нагрет до {rules['max']:g}°"
+        out.update(reason=f"бак нагрет до {rules['max']:g}°", hard=True)
+    elif still >= WATER_PROOF_H:
+        memory.water_deaf = temperature
+        out.update(reason="ТЭН греет, а датчик бака не меняется, проверьте их", hard=True)
+    elif memory.water_deaf == temperature:
+        out.update(reason="ТЭН греет, а датчик бака не меняется, проверьте их", hard=True)
     elif not grid_on:
         out["reason"] = "нет света"
     elif not mode:

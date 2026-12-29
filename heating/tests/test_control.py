@@ -782,3 +782,28 @@ def test_the_tank_waits_until_it_is_cool_and_the_battery_is_charged():
     h.set("sensor.tank", 57)
     h.minute(5)
     assert h.state("switch.ten") == "on"       # once started, up to the goal
+
+
+def test_the_tank_is_never_overheated():
+    h = tank(DAY, 60)
+    h.minute(3)
+    h.set("switch.ten", "on")                  # by hand
+    h.minute(5)
+    assert h.state("switch.ten") == "on"
+    h.set("sensor.tank", 65)
+    h.minute(2)
+    assert h.state("switch.ten") == "off"
+    for lost in (True, False):                 # no reading, or one that stands still
+        h = tank(NIGHT, 40)
+        h.minute(3)
+        assert h.state("switch.ten") == "on"
+        if lost:
+            h.set("sensor.tank", "unavailable")
+        else:
+            for entity in ("switch.ten", "sensor.tank"):
+                h.states[entity]["last_changed"] = (h.now - timedelta(hours=2, minutes=1)).isoformat()
+        h.minute(2)
+        assert h.state("switch.ten") == "off"
+        h.states["switch.ten"]["last_changed"] = h.now.isoformat()
+        h.minute(60)
+        assert h.state("switch.ten") == "off"

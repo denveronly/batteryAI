@@ -381,6 +381,7 @@ const EN = {
 "термостат": "thermostat",
 "температура": "temperature",
 "Лимит сети": "Grid limit",
+"ТЭН греет, а датчик бака не меняется, проверьте их": "the element is on and the tank's sensor does not move, check both",
 "Ночью включать при": "At night switch on at",
 "Только когда насос не справляется": "Only when the heat pump cannot cope",
 "Скорость вентилятора": "Fan speed",

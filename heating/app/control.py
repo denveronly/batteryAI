@@ -336,6 +336,8 @@ class Controller:
         kept["told_off"] = left_off
         started = kept.setdefault("started", [])
         pulses = settings["banya"]["pump"]
+        if settings["control"]["water"] and plan["water"] and plan["water"]["hard"]:
+            manual.pop(settings["water"]["ten"], None)  # the tank is never overheated, not by hand either
         for target in wanted:
             entity, order = target.entity, orders.get(target.entity)
             if manual.get(entity, 0) > ts:

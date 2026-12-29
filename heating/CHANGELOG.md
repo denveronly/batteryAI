@@ -1,6 +1,7 @@
 ## 0.19.0
 - Hot water: at night the tank is heated only when it has cooled to 45° (set on the Hot water tab), and the battery is
-  charged first
+  charged first. At the goal the element goes off at any hour, whoever switched it on, and also when the tank's sensor
+  is lost or has not moved for 2 hours of heating
 - A heater set to run to the last is no longer switched off for the margin of the grid limit or for power reserved for
   others, only when the limit itself is passed for 3 minutes
 
