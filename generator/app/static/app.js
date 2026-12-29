@@ -64,7 +64,7 @@ function costTable(s) {
     <tr><td>Обслуживание</td><td>${c.service == null ? unset : num(c.service, 1)}</td></tr>
     <tr><td>Износ</td><td>${c.wear == null ? unset : num(c.wear, 1)}</td></tr>
     <tr class="sum"><td>Итого при ${num(c.kw, 1)} кВт</td><td>${num(c.total)}</td></tr></table></div>
-    <p class="muted small">Дизель: ${esc(src)}${p.mode === "klo" ? `, <a href="${esc(p.url)}" target="_blank" rel="noopener">Минфин</a>` : ""}. Расход ${s.basis === "gauge" ? "измерен по баку" : "по паспорту"}.</p>`;
+    <p class="muted small">Дизель: ${esc(src)}${p.mode === "klo" ? `, <a href="${esc(p.url)}" target="_blank" rel="noopener">Минфин</a>` : ""}. Расход ${s.basis === "sheet" ? "по паспорту" : s.basis === "full" ? "измерен по заправкам" : "измерен по баку"}.</p>`;
 }
 async function drawNow() {
   const run = state.runs[0];
@@ -81,7 +81,7 @@ function viewHours() {
   const d = state.days, sum = k => d.reduce((a, x) => a + (x[k] || 0), 0);
   const months = {}; d.forEach(x => { const m = months[x.day.slice(0, 7)] ??= {run: 0, kwh: 0, litres: 0, cost: 0, days: 0}; ["run", "kwh", "litres", "cost"].forEach(k => m[k] += x[k] || 0); m.days++; });
   const line = (name, x) => `<td>${name}</td><td>${num(x.run, 1)}</td><td>${num(x.kwh)}</td><td>${num(x.litres)}</td><td>${num(x.cost)}</td>`;
-  return `<section class="tiles">${tile("Всего часов", num(sum("run"), 1), "ч", `за ${d.length} дн. с записями`)}${tile("Выработано", num(sum("kwh")), "кВт·ч", `в среднем ${num(sum("kwh") / (sum("run") || 1), 1)} кВт`)}${tile("Сожжено", `≈ ${num(sum("litres"))}`, "л", state.basis === "gauge" ? "измерено по баку" : "по паспорту")}${tile("Топливо", `≈ ${num(sum("cost"))}`, "грн", "по цене, известной на тот день")}</section>
+  return `<section class="tiles">${tile("Всего часов", num(sum("run"), 1), "ч", `за ${d.length} дн. с записями`)}${tile("Выработано", num(sum("kwh")), "кВт·ч", `в среднем ${num(sum("kwh") / (sum("run") || 1), 1)} кВт`)}${tile("Сожжено", `≈ ${num(sum("litres"))}`, "л", state.basis === "sheet" ? "по паспорту" : state.basis === "full" ? "измерено по заправкам" : "измерено по баку")}${tile("Топливо", `≈ ${num(sum("cost"))}`, "грн", "по цене, известной на тот день")}</section>
   <section class="card"><h2>Часы работы по дням</h2><div class="chart"><canvas id="days"></canvas></div></section>
   <section class="card"><h2>По месяцам</h2><div class="scroll"><table><tr><th>Месяц</th><th>Часы</th><th>кВт·ч</th><th>Литры</th><th>Топливо, грн</th></tr>${Object.entries(months).map(([m, x]) => `<tr>${line(new Date(m + "-15").toLocaleDateString("ru-RU", {month: "long", year: "numeric"}), x)}</tr>`).join("")}</table></div></section>
   <section class="card"><h2>По дням</h2><div class="scroll"><table><tr><th>День</th><th>Часы</th><th>кВт·ч</th><th>Литры</th><th>Топливо, грн</th><th>Пик, кВт</th><th>Пик L1/L2/L3, А</th></tr>${d.map(x => `<tr>${line(dayName(x.day), x)}<td>${num(x.p)}</td><td>${x.a.map(v => num(v)).join(" / ")}</td></tr>`).join("")}</table></div></section>`;
@@ -96,11 +96,12 @@ let fuel = null;
 function viewFuel() {
   const f = fuel, c = f.calibration;
   const head = c.ratio ? `<p>Между ступенями датчика сожжено <b>${num(c.percent)}%</b> бака на ${c.stretches.length} участках. При баке ${num(f.tank)} л это <b>${num((c.ratio - 1) * 100)}%</b> ${c.ratio >= 1 ? "выше" : "ниже"} паспорта, по участкам от ${num((c.spread[0] - 1) * 100)} до ${num((c.spread[1] - 1) * 100)}%.</p>
-    <p class="muted">Если расход на самом деле паспортный, полезный бак около ${num(f.sheet_tank)} л. Проверить просто: впишите ниже, сколько литров залили при большой заправке.</p>` : `<p class="muted">Нужны хотя бы две ступени датчика подряд без долива.</p>`;
-  return `<section class="card"><h2>Расход, измеренный по баку</h2>${head}<div class="scroll"><table><tr><th>Нагрузка</th><th>Паспорт, л/ч</th><th>По баку, л/ч</th></tr>${f.table.map(x => `<tr><td>${x.kw ? x.kw + " кВт" : "без нагрузки"}</td><td>${num(x.sheet, 1)}</td><td>${num(x.gauge, 1)}</td></tr>`).join("")}</table></div>
+    <p class="muted">Если расход на самом деле паспортный, полезный бак около ${num(f.sheet_tank)} л. Точнее всего расход виден от полного бака до полного: впишите ниже литры каждой заправки.</p>` : `<p class="muted">Нужны хотя бы две ступени датчика подряд без долива.</p>`;
+  const full = f.full ? `<div class="note" style="margin-bottom:12px">От полного бака до полного: залито <b>${num(f.full.litres)} л</b> за ${num(f.full.h, 1)} ч, по паспорту было бы ${num(f.full.sheet_litres)} л. Это самый точный способ, по нему и считается расход.</div>` : "";
+  return `<section class="card"><h2>Расход, измеренный по баку</h2>${full}${head}<div class="scroll"><table><tr><th>Нагрузка</th><th>Паспорт, л/ч</th><th>По баку, л/ч</th></tr>${f.table.map(x => `<tr><td>${x.kw ? x.kw + " кВт" : "без нагрузки"}</td><td>${num(x.sheet, 1)}</td><td>${num(x.gauge, 1)}</td></tr>`).join("")}</table></div>
     <h3>Участки измерения</h3><div class="scroll"><table><tr><th>Когда</th><th>Бак</th><th>Литры</th><th>Часы</th><th>кВт·ч</th><th>л/ч</th><th>К паспорту</th></tr>${c.stretches.map(x => `<tr><td>${at(x.from)} – ${at(x.to)}</td><td>${num(x.percent)}%</td><td>${num(x.litres, 1)}</td><td>${num(x.h, 1)}</td><td>${num(x.kwh)}</td><td>${num(x.l_h, 1)}</td><td>× ${num(x.ratio, 2)}</td></tr>`).join("")}</table></div></section>
   <section class="card"><h2>Уровень в баке</h2><div class="chart"><canvas id="level"></canvas></div><p class="muted small">Датчик меняется ступенями примерно по 9%, поэтому между ними литры считаются по расходу.</p></section>
-  <section class="card"><h2>Заправки</h2><div class="scroll"><table><tr><th>Когда</th><th>Датчик</th><th>По датчику, л</th><th>Залили, л</th><th>Полный бак</th></tr>${f.refuels.map(x => `<tr><td>${at(x.ts)}</td><td>${x.from}% → ${x.to}%</td><td>${num(x.gauge_litres)}</td><td><input type="number" min="1" max="2000" step="0.1" data-refuel="${x.ts}" value="${x.litres ?? ""}" aria-label="Залито литров, ${at(x.ts)}"></td><td>${x.tank ? `${num(x.tank)} л <button type="button" data-tank="${x.tank}">Применить</button>` : "—"}</td></tr>`).join("")}</table></div><p class="muted small">Ёмкость считается по заправкам от 30% бака: на маленьких ступени датчика дают слишком большую ошибку.</p></section>`;
+  <section class="card"><h2>Заправки</h2><div class="scroll"><table><tr><th>Когда</th><th>Датчик</th><th>По датчику, л</th><th>Залили, л</th><th>Полный бак</th></tr>${f.refuels.map(x => `<tr><td>${at(x.ts)}</td><td>${x.from}% → ${x.to}%</td><td>${num(x.gauge_litres)}</td><td><input type="number" min="1" max="2000" step="0.1" data-refuel="${x.ts}" value="${x.litres ?? ""}" aria-label="Залито литров, ${at(x.ts)}"></td><td>${x.tank ? `${x.tank[0]}–${x.tank[1]} л` : "—"}</td></tr>`).join("")}</table></div><p class="muted small">Ёмкость показана диапазоном, потому что датчик не видит, сколько прошло после последней ступени. Заправки меньше 30% бака для неё не годятся.</p></section>`;
 }
 function drawFuel() {
   charts.push(new Chart($("#level"), {type: "line", data: {datasets: [{label: "Датчик", data: fuel.level.map(([t, v]) => ({x: t * 1000, y: v})), borderColor: css("--l1"), backgroundColor: css("--l1"), borderWidth: 2, pointRadius: 0}]},
@@ -160,10 +161,6 @@ async function render(refresh = false) {
 document.addEventListener("change", async ev => {
   const ts = ev.target.dataset?.refuel; if (!ts) return;
   try { fuel = await api("api/refuel", {ts: Number(ts), litres: ev.target.value === "" ? null : Number(ev.target.value)}); fail(); drop(); $("#view").innerHTML = viewFuel(); drawFuel(); } catch (e) { fail(e); }
-});
-document.addEventListener("click", async ev => {
-  const tank = ev.target.dataset?.tank; if (!tank) return;
-  try { await api("api/settings", {tank_l: Number(tank)}); render(); } catch (e) { fail(e); }
 });
 const THEMES = {"": "Авто", light: "Светлая", dark: "Тёмная"};
 function theme(next) { let t = document.documentElement.dataset.theme || ""; if (next) { t = {"": "light", light: "dark", dark: ""}[t]; if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; try { localStorage.setItem("generatorai-theme", t); } catch (e) {} render(); } $("#theme").textContent = THEMES[t]; }

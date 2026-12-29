@@ -121,3 +121,12 @@ def test_the_running_hour_is_added_from_the_live_counters():
     assert rows[-1]["ts"] == last + 3600 and rows[-1]["run"] == pytest.approx(0.7) and rows[-1]["kwh"] == 6
     assert model.with_live(stats, live, last + 60) is stats
     assert model.with_live(stats, {**live, "hours": None}, last + 3700) is stats
+
+
+def test_from_full_to_full_the_poured_litres_are_the_consumption(hours):
+    refuels = [e for e in model.fuel_edges(hours) if e["kind"] == "refuel"]
+    poured = {e["ts"]: 20.0 for e in refuels[1:4]} | {refuels[4]["ts"]: 60.0}
+    found = model.full_to_full(refuels, poured, LINE)
+    assert (found["litres"], found["h"]) == (120, pytest.approx(30.3, abs=0.1)) and found["ratio"] == pytest.approx(1.06, abs=0.01)
+    assert model.full_to_full(refuels, {refuels[4]["ts"]: 60.0}, LINE) is None
+    assert model.tank_range(refuels[4], 60) == [113, 136] and model.tank_range(refuels[1], 12) is None

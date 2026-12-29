@@ -153,9 +153,10 @@ class App:
         edges = model.fuel_edges(hours)  # finished hours only, so that a refuel keeps its time
         hours = model.hourly(model.with_live(stats, {n: model.number(self.live.get(n)) for n in STAT_NAMES}, self.live_ts))
         found = model.calibrate(edges, settings["tank_l"], line)
-        measured = settings["fuel_basis"] == "gauge" and found["ratio"]
-        return {"line": line, "hours": hours, "edges": edges, "calibration": found, "ratio": found["ratio"] if measured else 1.0,
-                "basis": "gauge" if measured else "sheet"}
+        full = model.full_to_full(edges, self.db.refuels(), line)
+        measured = (full or found)["ratio"] if settings["fuel_basis"] == "gauge" else None
+        return {"line": line, "hours": hours, "edges": edges, "calibration": found, "full": full, "ratio": measured or 1.0,
+                "basis": "sheet" if not measured else "full" if full else "gauge"}
 
     def today(self) -> str:
         return datetime.now(self.zone).strftime("%Y-%m-%d")
@@ -249,11 +250,11 @@ class App:
                 poured = known.get(edge["ts"])
                 percent = edge["to"] - edge["from"]
                 refuels.append({"ts": edge["ts"], "from": edge["from"], "to": edge["to"], "gauge_litres": round(percent * tank / 100, 1), "litres": poured,
-                                "tank": round(poured / percent * 100, 1) if poured and percent >= 30 else None})
+                                "tank": model.tank_range(edge, poured) if poured else None})
         ratio = f["calibration"]["ratio"]
         points = [[r["ts"], r["fuel"][1]] for r in f["hours"] if r["fuel"][1] is not None]
         return web.json_response({
-            "tank": tank, "basis": f["basis"], "calibration": f["calibration"], "refuels": refuels,
+            "tank": tank, "basis": f["basis"], "calibration": f["calibration"], "full": f["full"], "refuels": refuels,
             "sheet_tank": round(tank / ratio) if ratio else None, "line": f["line"],
             "table": [{"kw": kw, "sheet": round(model.litres(1, kw, f["line"]), 1), "gauge": round(model.litres(1, kw, f["line"], ratio), 1) if ratio else None}
                       for kw in (0, 4, 8, 12, 16)],

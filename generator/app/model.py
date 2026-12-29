@@ -107,6 +107,25 @@ def calibrate(edges: list[dict[str, Any]], tank: float, line: tuple[float, float
             "spread": [min(s["ratio"] for s in stretches), max(s["ratio"] for s in stretches)] if stretches else None}
 
 
+def full_to_full(edges: list[dict[str, Any]], poured: dict[int, float], line: tuple[float, float]) -> dict[str, Any] | None:
+    """From one full tank to the next everything poured in was burnt: the sender's steps do not matter. Every refuel needs its litres."""
+    refuels = [e for e in edges if e["kind"] == "refuel"]
+    full = [i for i, e in enumerate(refuels) if e["to"] >= 98]
+    total = sheet = hours = 0.0
+    for a, b in zip(full, full[1:]):
+        between = refuels[a + 1:b + 1]
+        if all(e["ts"] in poured for e in between):
+            h, kwh = refuels[b]["h"] - refuels[a]["h"], refuels[b]["kwh"] - refuels[a]["kwh"]
+            total, sheet, hours = total + sum(poured[e["ts"]] for e in between), sheet + line[0] * h + line[1] * kwh, hours + h
+    return {"litres": round(total, 1), "sheet_litres": round(sheet, 1), "h": round(hours, 1), "ratio": total / sheet} if sheet > 5 else None
+
+
+def tank_range(edge: dict[str, Any], poured: float) -> list[int] | None:
+    """The gauge stays on a step until the next one, so before the refuel the level was up to one step lower than shown."""
+    percent = edge["to"] - edge["from"]
+    return [round(poured / (percent + 9) * 100), round(poured / percent * 100)] if percent >= 30 else None
+
+
 def litres(h: float, kwh: float, line: tuple[float, float], ratio: float = 1.0) -> float:
     return ratio * (line[0] * h + line[1] * kwh)
 
