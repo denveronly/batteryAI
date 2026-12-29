@@ -18,6 +18,7 @@ QUIET_H, FROZEN_H = 4, 24  # h a room sensor may show the same value: then a not
 # An unattended heater: a sensor that does not move while it runs is not believed, and it never runs without a break.
 HEATER_PROOF_H, HEATER_MAX_H, HEATER_REST = 1.5, 4, 30 * 60
 PEAK_S = 5 * 60
+OVER_LAST = 3 * 60  # s above the limit before a heater that runs to the last goes too: the others go first
 LIMIT_REST = 15 * 60  # s what the limit has switched off stays off, so that it does not click
 WATER_LAST = 150  # min of the night tariff left when the tank no longer waits for the battery
 WATER_BACK = 5.0  # the tank is heated again when it is this much below the goal
@@ -48,6 +49,7 @@ class Memory:
     boiler_kw: float = 0.0
     grid: str = "unknown"
     grid_ts: float = 0.0
+    over_since: float | None = None  # since when the grid power is above the limit
     dark_since: float | None = None  # when the grid went away
     boiler_ts: float = 0.0
     totals: list[tuple[float, float, bool]] = field(default_factory=list)  # the grid power of the last minutes
@@ -390,6 +392,8 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
                 managed.append(("", device["_now_kw"]))
             # A device on an unknown phase with a phase limit stays in the house load: the safe side.
     budget = Budget(settings, states, managed, max(0.0, power["power_kw"] or 0.0) if charging else 0.0)
+    above = budget.total is not None and budget.limit is not None and budget.total > budget.limit
+    memory.over_since = (memory.over_since or ts) if above else None
     if budget.limit is None and budget.phase_limit is None:
         warnings.append("Лимит сети не задан: мощность не ограничивается")
     elif budget.blind and not outage:
@@ -602,8 +606,13 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
                 blocked_now = True
                 want, why = False, "недавно не хватило места в лимите сети, ждём"
             if want and grid_on and kind != "water_floor":  # its switch is only a small circulation pump
-                blocked = budget.take(device["kw"], device["phase"], bool(device["running"]),
-                                      inside=device["inverter"], now_kw=device["_now_kw"])
+                on = bool(device["running"])
+                blocked = budget.take(device["kw"], device["phase"], on, inside=device["inverter"], now_kw=device["_now_kw"])
+                if blocked and on and device["keep"] and budget.total is not None and budget.phase_limit is None \
+                        and not (above and ts - memory.over_since >= OVER_LAST):
+                    # Runs to the last: what is only reserved for others, or the margin, does not stop it.
+                    budget.take(device["kw"], device["phase"], True, force=True, inside=device["inverter"], now_kw=device["_now_kw"])
+                    blocked = ""
                 if blocked:
                     blocked_now = True
                     want, why = False, blocked

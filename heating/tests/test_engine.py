@@ -621,3 +621,19 @@ def test_a_patch_adds_a_device_that_says_what_it_is():
     out = validate(patched(s, {"rooms": [{"name": "Kid", "devices": [new, {"entity": "switch.gone", "kw": 3}, {"entity": "switch.bed", "kind": "heater"}]}]}))
     assert [d["entity"] for d in out["rooms"][0]["devices"]] == ["switch.kid", "climate.ac"]
     assert out["rooms"][0]["devices"][1]["fan"] == "low" and out["rooms"][0]["devices"][1]["inverter"]
+
+
+def test_a_heater_that_runs_to_the_last_goes_last_at_the_limit():
+    def wants(keep, seconds, grid, on="on", memory=None):
+        s = one(keep=keep)  # the limit is 30, the margin 1
+        memory = memory or Memory()
+        for at in seconds:
+            now = NIGHT + timedelta(seconds=at)
+            states = world(now, grid=grid, kid=20)
+            states["switch.kid"]["state"] = on
+            device = plan(s, states, now, memory)["rooms"][0]["devices"][0]
+        return device["want"]
+    minutes = lambda n: range(0, n * 60 + 1, 60)  # noqa: E731
+    assert not wants(False, minutes(1), 29500) and wants(True, minutes(20), 29500)  # within the margin
+    assert wants(True, minutes(2), 31000) and not wants(True, minutes(4), 31000)    # really above it
+    assert not wants(True, [0], 29500, on="off")  # it is not started into the margin

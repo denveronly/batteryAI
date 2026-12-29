@@ -1,6 +1,8 @@
 ## 0.19.0
 - Hot water: at night the tank is heated only when it has cooled to 45° (set on the Hot water tab), and the battery is
   charged first
+- A heater set to run to the last is no longer switched off for the margin of the grid limit or for power reserved for
+  others, only when the limit itself is passed for 3 minutes
 
 ## 0.18.1
 - import_settings can add a new device to a room
