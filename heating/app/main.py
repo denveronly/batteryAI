@@ -7,6 +7,7 @@ import copy
 import json
 import logging
 import os
+import re
 import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
@@ -29,6 +30,20 @@ from ha import HAError, HomeAssistant
 _LOGGER = logging.getLogger("heating")
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
 STATIC = Path(__file__).parent / "static"
+
+
+def _version() -> str:
+    """From the environment, or the add-on's own config.yaml: not every Supervisor passes BUILD_VERSION to the build."""
+    given = os.environ.get("HEATING_VERSION", "")
+    if given and given != "dev":
+        return given
+    for path in (Path(__file__).with_name("addon_config.yaml"), Path(__file__).parents[1] / "config.yaml"):
+        if path.is_file() and (found := re.search(r'^version:\s*"?([^"\s]+)', path.read_text(encoding="utf-8"), re.M)):
+            return found[1]
+    return "dev"
+
+
+VERSION = _version()
 INGRESS = {"172.30.32.2"}  # the Supervisor's ingress proxy; nothing else may open the panel
 CAR_INTERVAL = min(10, int(os.environ.get("HEATING_DEV_INTERVAL", 10)))
 INTERVAL = int(os.environ.get("HEATING_DEV_INTERVAL", 60))
@@ -315,7 +330,7 @@ class App:
         """What is ruled from the start, so that the add-on's log shows whether imported settings were taken."""
         s = self.store.settings
         water, car, control = s["water"], s["charger"], s["control"]
-        _LOGGER.info("HeatAI %s: control %s, %d rooms, limit %s kW", os.environ.get("HEATING_VERSION", "dev"),
+        _LOGGER.info("HeatAI %s: control %s, %d rooms, limit %s kW", VERSION,
                      "on" if control["enabled"] else "off", len(s["rooms"]), s["grid"]["limit_kw"])
         _LOGGER.info("Hot water: %s, element %s, at night below %s, cut-off at %s (%s)", "ruled" if control["water"] else "not ruled",
                      water["ten"] or "-", water["night_below"], water["alarm"], "on" if water["alarm_on"] else "off")
@@ -342,7 +357,7 @@ class App:
 
     async def status(self, _: web.Request) -> web.Response:
         return web.json_response({
-            "version": os.environ.get("HEATING_VERSION", "dev"), "error": self.error or self.store.error,
+            "version": VERSION, "error": self.error or self.store.error,
             "plan": self.result, "banya": self.store.settings["banya"]["occupied"], "log": self.log.recent(), "actions": self.log.actions(),
             "control": self.store.settings["control"]["enabled"],
             "water_trip": self.trip, "phases": self.phases(), "car": self.car_report(),

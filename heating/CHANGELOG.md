@@ -1,3 +1,6 @@
+## 0.21.1
+- The panel shows the real version instead of "dev"
+
 ## 0.21.0
 - The version is shown under the name and in Settings. An open page notices an update and reloads itself
 - The main breaker's amps per phase (Settings, grid): the car charges with less when its phase carries more
