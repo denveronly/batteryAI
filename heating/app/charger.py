@@ -6,17 +6,18 @@ from dataclasses import dataclass, field
 from math import ceil
 from typing import Any
 
-RISE_S = 60       # s between two steps up, 1 A each
-REST_S = 180      # s without a step up after a step down
+RISE_S = 60       # s between two steps up, and before the first one after a step down
+NEXT_S = 20       # s for the meter to report a step down before the next one
 LOST_S = 30       # s without a reading of the voltage before the current goes to its minimum
 SETTLE_S = 8      # s the meter needs to show what a step has done
-BACK_V = 3.0      # so much above the threshold must the voltage be before the current rises
 IDLE_KW = 0.3
 
 
 @dataclass
 class Charger:
-    """`rules`: min_a, max_a, low_v, spare_v. The threshold is low_v + spare_v: the regulation needs time to act."""
+    """`rules`: min_a, max_a, mid_a, rise_a, low_v, spare_v, back_v.
+    At low_v + spare_v the current drops to mid_a, and if that is not enough to min_a; below low_v at once to min_a.
+    Then it rises by rise_a a minute while the voltage is expected to stay back_v above that threshold."""
     order: float | None = None      # the current set here last
     before: float | None = None     # and the one it replaced
     cap: float | None = None        # a current chosen by a person: not exceeded until cap_until
@@ -74,18 +75,22 @@ class Charger:
         edge = rules["low_v"] + rules["spare_v"]
         if volts < rules["low_v"]:
             return to(low, f"фаза {volts:.0f} В, ниже {rules['low_v']:g} В")
-        if volts < edge:
-            return to(now_a - max(2, ceil((edge - volts) / self.per_a)), f"фаза {volts:.0f} В, близко к {rules['low_v']:g} В")
+        if volts <= edge:
+            why = f"фаза {volts:.0f} В, снижаем с {edge:g} В"
+            if now_a > rules["mid_a"]:
+                return to(rules["mid_a"], why)
+            return to(low, why) if ts - self.down_ts >= NEXT_S else (None, "ждём, что покажет напряжение")
         if total is not None and limit is not None and total > limit:
             return to(now_a - ceil((total - limit) * 1000 / volts) - 1, f"превышен лимит сети: {total:.1f} из {limit:g} кВт")
         if squeezed:
             return to(now_a - 2, "место в лимите нужно отоплению") if ts - self.step_ts >= RISE_S else (None, "место в лимите нужно отоплению")
         if now_a >= top:
             return None, "выбрано вручную" if self.cap is not None and top < rules["max_a"] else "напряжения хватает"
-        if ts - self.down_ts < REST_S or ts - self.step_ts < RISE_S:
+        if ts - self.step_ts < RISE_S:
             return None, "ждём, потом прибавим"
-        if volts < edge + BACK_V + self.per_a:
+        rise = min(rules["rise_a"], top - now_a)
+        if volts - rise * self.per_a < edge + rules["back_v"]:
             return None, f"фаза {volts:.0f} В, больше не прибавляем"
-        if total is not None and limit is not None and total + 2 * volts / 1000 > limit:
+        if total is not None and limit is not None and total + (rise + 1) * volts / 1000 > limit:
             return None, "лимит сети почти выбран"
-        return to(now_a + 1, f"фаза {volts:.0f} В, прибавляем")
+        return to(now_a + rise, f"фаза {volts:.0f} В, прибавляем")

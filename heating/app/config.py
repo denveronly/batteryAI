@@ -62,7 +62,8 @@ DEFAULTS: dict[str, Any] = {
         "inverter": "", "inverter_kw": 3.8,  # load of the inverter the element hangs on: start only below this
     },
     # A car charger with an adjustable current. The current follows the voltage of its phase and the grid limit.
-    "charger": {"current": "", "power": "", "phase": "b", "min_a": 16.0, "max_a": 32.0, "low_v": 175.0, "spare_v": 5.0},
+    "charger": {"current": "", "power": "", "phase": "b", "min_a": 16.0, "max_a": 32.0, "mid_a": 20.0, "rise_a": 2.0,
+                "low_v": 175.0, "spare_v": 5.0, "back_v": 3.0},
     # Nothing is ever switched while enabled is false, except for the emergency cut-off of the hot water.
     "control": {"enabled": False, "thermostats": True, "heat_pump": True, "boiler": False, "banya": False, "water": False, "charger": False, "manual_hours": 2.0},
     # Measured power replaces the typed one; tests switch an unknown device on for a few minutes.
@@ -210,7 +211,8 @@ def validate(raw: Any) -> dict[str, Any]:
         car[key] = _entity(car[key], "Зарядка машины")
     if car["phase"] not in ("a", "b", "c"):
         raise Invalid("Зарядка машины: фаза a, b или c")
-    for key, low, high in (("min_a", 6, 32), ("max_a", 6, 32), ("low_v", 150, 230), ("spare_v", 0, 30)):
+    for key, low, high in (("min_a", 6, 32), ("max_a", 6, 32), ("mid_a", 6, 32), ("rise_a", 1, 10),
+                           ("low_v", 150, 230), ("spare_v", 0, 30), ("back_v", 0, 30)):
         car[key] = _number(car[key], "Зарядка машины", low, high)
     if car["min_a"] > car["max_a"]:
         raise Invalid("Зарядка машины: наименьший ток больше наибольшего")

@@ -4,7 +4,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1] / "app"))
 from charger import Charger  # noqa: E402
 
-RULES = {"min_a": 16, "max_a": 32, "low_v": 175, "spare_v": 3}
+RULES = {"min_a": 16, "max_a": 32, "mid_a": 20, "rise_a": 2, "low_v": 175, "spare_v": 5, "back_v": 3}
 
 
 class Line:
@@ -33,14 +33,14 @@ class Line:
 
 def test_rises_slowly_to_the_maximum_on_a_good_phase():
     line = Line(open_v=225)
-    assert line.run(18) <= 19
+    assert line.run(18) <= 22
     assert line.run(200) == 32
 
 
 def test_the_phase_stays_above_the_threshold():
-    line = Line(open_v=189, ohm=0.5)
+    line = Line(open_v=195, ohm=0.5)
     line.run(400)
-    assert 16 <= line.amps < 22 and min(line.lows) >= 175
+    assert 16 <= line.amps <= 24 and min(line.lows) > 180
     line.steps = 0
     line.run(360)
     assert line.steps <= 2  # an hour without hunting
@@ -50,9 +50,12 @@ def test_a_sag_of_the_city_grid_is_answered_at_once():
     line = Line(open_v=215, ohm=0.5)
     line.run(300)
     assert line.amps == 32
-    line.open = 191               # 175 V at 32 A
-    line.run(3)
-    assert line.volts >= 178 and line.amps < 30
+    line.open = 195               # 179 V at 32 A
+    assert line.run(1) == 20
+    line.run(400)                 # up again, but not so far that it would drop once more
+    assert 20 < line.amps < 28 and min(line.lows[-400:]) > 180
+    line.open = 189               # 20 A are too many as well
+    assert line.run(4) == 16
     line.open = 170               # low without the car as well: the minimum, no pause
     assert line.run(3) == 16
 

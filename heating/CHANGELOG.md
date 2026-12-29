@@ -1,3 +1,7 @@
+## 0.20.1
+- Car charging: at 180 V the current drops to 20 A at once, and to 16 A if that is not enough. Then it is checked every
+  minute and rises by 2 A while the voltage keeps a reserve. All of it can be set in Settings
+
 ## 0.20.0
 - Small heaters (up to 1 kW) are left alone: one that is on stays on until the room is warm, through the grid limit,
   an outage, the day tariff and without breaks, and one switched on by hand is not switched off at all. The only
