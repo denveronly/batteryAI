@@ -16,7 +16,7 @@ IDLE_KW = 0.3
 @dataclass
 class Charger:
     """`rules`: min_a, max_a, mid_a, rise_a, low_v, spare_v, back_v.
-    At low_v + spare_v the current drops to mid_a, and if that is not enough to min_a; below low_v at once to min_a.
+    A little above low_v + spare_v the current goes down by rise_a at a time. At low_v + spare_v it drops to mid_a, and if that is not enough to min_a; below low_v at once to min_a.
     Then it rises by rise_a a minute while the voltage is expected to stay back_v above that threshold."""
     order: float | None = None      # the current set here last
     before: float | None = None     # and the one it replaced
@@ -76,11 +76,14 @@ class Charger:
         edge = rules["low_v"] + rules["spare_v"]
         if volts < rules["low_v"]:
             return to(low, f"фаза {volts:.0f} В, ниже {rules['low_v']:g} В")
-        if volts <= edge:
+        if round(volts) <= edge:  # as the panel shows it
             why = f"фаза {volts:.0f} В, снижаем с {edge:g} В"
             if now_a > rules["mid_a"]:
                 return to(rules["mid_a"], why)
             return to(low, why) if ts - self.down_ts >= NEXT_S else (None, "ждём, что покажет напряжение")
+        if volts < edge + rules["back_v"] - 1:  # close: a little less now saves the big drop
+            why = f"фаза {volts:.0f} В, близко к {edge:g} В, сбавляем понемногу"
+            return to(now_a - rules["rise_a"], why) if ts - self.step_ts >= NEXT_S else (None, why)
         if total is not None and limit is not None and total > limit:
             return to(now_a - ceil((total - limit) * 1000 / volts) - 1, f"превышен лимит сети: {total:.1f} из {limit:g} кВт")
         if phase_a is not None and phase_max is not None and phase_a > phase_max:

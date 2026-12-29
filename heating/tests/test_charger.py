@@ -100,3 +100,16 @@ def test_the_car_gives_way_when_its_phase_carries_more_than_the_breaker():
         amps = order or amps
         assert tick < 1 or amps + others <= 63
     assert amps > 21
+
+
+def test_a_slow_sag_is_answered_little_by_little_and_180_as_shown_drops_to_20():
+    line = Line(open_v=206, ohm=0.65)
+    line.run(300)
+    assert line.amps == 32
+    steps = []
+    for _ in range(120):                      # 0.05 V every 10 s
+        line.open -= 0.05
+        steps.append(line.amps - line.run(1))
+    assert max(steps) == 2 and min(line.lows[-120:]) > 180.5 and line.amps < 30
+    car = Charger()
+    assert car.step(RULES, 32.0, 180.4, 6.0, 20.0, 38.0, False, 1e6)[0] == 20

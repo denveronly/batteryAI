@@ -461,6 +461,7 @@ const EN = {
 "Электрополы в главных комнатах, если заряд выше, %": "Electric floors in the main rooms if the charge is above, %",
 "Электрополы в остальных комнатах, если заряд выше, %": "Electric floors in the other rooms if the charge is above, %",
 "Электрополы: батарея": "Electric floors: battery",
+"фаза {} В, близко к {} В, сбавляем понемногу": "phase at {} V, close to {} V, lowering little by little",
 "ждём, потом прибавим": "waiting before the next step up",
 "фаза {} В, больше не прибавляем": "phase at {} V, no further steps up",
 "лимит сети почти выбран": "the grid limit is almost used",

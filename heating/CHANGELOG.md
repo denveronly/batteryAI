@@ -1,3 +1,7 @@
+## 0.23.1
+- Car charging: from 182 V down the current is lowered by 2 A at a time, so that the drop to 20 A at 180 V is rarer. The
+  drop comes at what the panel shows as 180 V, also at 180.4 V
+
 ## 0.23.0
 - Electric floors no longer wait for a full battery: at night they start in the main rooms when it is above 70 %, in the
   others above 85 % (Settings, battery). When the battery would not be full before the next outage it still goes first
