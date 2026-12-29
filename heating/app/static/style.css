@@ -18,6 +18,8 @@ svg.icon { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width
 .panel { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px; }
 .system { display:grid; grid-template-columns:1.3fr 2fr; gap:18px 28px; }
 .power b { font-size:30px; font-variant-numeric:tabular-nums; }
+.system .top { flex-wrap:wrap; align-items:center; } .limit { display:flex; align-items:center; gap:8px; margin-left:auto; white-space:nowrap; } .power .limit b, .limit b { font-size:20px; min-width:4.2em; text-align:center; font-variant-numeric:tabular-nums; }
+.limit button { width:40px; height:40px; padding:0; border-radius:50%; font-size:22px; line-height:1; }
 .bar { position:relative; height:14px; border-radius:7px; background:var(--track); margin:12px 0 6px; overflow:hidden; }
 .bar i { position:absolute; inset:0 auto 0 0; background:var(--accent); border-radius:7px; }
 .bar u { position:absolute; top:0; bottom:0; width:3px; background:var(--heat); }

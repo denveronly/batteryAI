@@ -93,6 +93,30 @@ function gridState(grid) {
   return el("div", { className: `grid-state ${grid}` }, svg("svg", { viewBox: "0 0 24 24", class: "icon", "aria-hidden": "true" }, svg("path", { d: tower }), ...(grid === "off" ? [svg("path", { d: "M3 3l18 18", class: "crossed" })] : [])),
     el("b", { textContent: { on: "Ongrid", off: "Offgrid" }[grid] || T`Нет данных о сети` }));
 }
+// The grid limit with its own buttons; several quick presses are sent as one.
+let limitWish = null, limitTimer = 0;
+function limitControl(limit) {
+  if (!limit) return null;
+  const value = el("b", { textContent: kw(limitWish ?? limit) });
+  const step = (by, name, text) => el("button", { type: "button", ariaLabel: name, title: name, textContent: text, onclick: () => {
+    limitWish = Math.min(200, Math.max(1, (limitWish ?? limit) + by));
+    value.textContent = kw(limitWish);
+    clearTimeout(limitTimer);
+    limitTimer = setTimeout(async () => {
+      const wish = limitWish;
+      let message = "";
+      try {
+        const response = await fetch("api/limit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ limit_kw: wish }) });
+        if (!response.ok) message = tr((await response.json()).error);
+      } catch { message = T`Лимит не сохранился, попробуйте ещё раз.`; }
+      if (limitWish === wish) limitWish = null;
+      await refresh();
+      if (message) showError(message);
+    }, 900);
+  } });
+  return el("div", { className: "limit" }, el("span", { className: "muted small", textContent: T`Лимит сети` }),
+    step(-1, T`Уменьшить лимит на 1 кВт`, "−"), value, step(1, T`Увеличить лимит на 1 кВт`, "+"));
+}
 function system(p) {
   const limit = p.limit_kw, top = limit || Math.max(p.grid_kw || 0, p.planned_kw || 0, 10);
   const share = (v) => `${Math.min(100, Math.max(0, v / top * 100))}%`;
@@ -103,9 +127,9 @@ function system(p) {
   const why = (reason) => off && /^нет света/.test(reason) ? "" : ` ${capital(reason)}`;  // said once, at the top
   const now = (running) => running == null ? T`нет связи` : running ? T`сейчас работает` : T`сейчас выключен`;
   return el("div", { className: `panel system${off ? " off" : ""}` },
-    off ? el("div", {}, el("div", { className: "top" }, gridState(p.grid), el("b", { textContent: back(p.power) })), steps(p.power))
-      : el("div", { className: "power" }, gridState(p.grid), el("span", { textContent: T`Берём из сети ${kw(p.grid_kw)}` }), bar,
-        el("span", { className: "muted small", textContent: (limit ? T`Лимит ${limit} кВт. ` : T`Лимит не задан. `)
+    off ? el("div", {}, el("div", { className: "top" }, gridState(p.grid), limitControl(limit)), el("p", {}, el("b", { textContent: back(p.power) })), steps(p.power))
+      : el("div", { className: "power" }, el("div", { className: "top" }, gridState(p.grid), limitControl(limit)), el("span", { textContent: T`Берём из сети ${kw(p.grid_kw)}` }), bar,
+        el("span", { className: "muted small", textContent: (limit ? "" : T`Лимит не задан. `)
           + (p.planned_kw == null ? T`План по мощности появится, когда заработает счётчик.` : T`По плану было бы до ${kw(p.planned_kw)} (оранжевая метка).`) })),
     el("div", { className: "facts" },
       fact("out", T`На улице`, deg(p.outdoor)),

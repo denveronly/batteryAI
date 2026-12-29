@@ -378,6 +378,19 @@ class App:
         await self.update()
         return web.json_response({"ok": True})
 
+    async def set_limit(self, request: web.Request) -> web.Response:
+        """{"limit_kw": number}: the grid limit, set from the main screen."""
+        settings = copy.deepcopy(self.store.settings)
+        try:
+            settings["grid"]["limit_kw"] = float((await request.json())["limit_kw"])
+            self.store.save(settings)
+        except Invalid as err:
+            return web.json_response({"error": str(err)}, status=400)
+        except (ValueError, KeyError, TypeError):
+            return web.json_response({"error": "Лимит сети: нужно число"}, status=400)
+        await self.update()
+        return web.json_response({"ok": True})
+
     async def save_settings(self, request: web.Request) -> web.Response:
         try:
             self.store.save(await request.json())
@@ -416,6 +429,7 @@ def make_app() -> web.Application:
     app.router.add_post("/api/settings", state.save_settings)
     app.router.add_post("/api/control", state.switch_control)
     app.router.add_post("/api/presence", state.presence)
+    app.router.add_post("/api/limit", state.set_limit)
     app.router.add_static("/static/", STATIC)
     return app
 
