@@ -381,6 +381,7 @@ const EN = {
 "термостат": "thermostat",
 "температура": "temperature",
 "Лимит сети": "Grid limit",
+"Сеть только что пропала. Ждём 3 минуты, пока ничего не выключаем": "The grid has just gone. Waiting 3 minutes, nothing is switched off yet",
 "Лимит фазы": "Phase limit",
 "Запас": "Margin",
 "Наружная температура": "Outdoor temperature",

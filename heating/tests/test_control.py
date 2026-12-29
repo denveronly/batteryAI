@@ -73,7 +73,7 @@ def test_outage_stops_the_pump_and_the_return_restores_it():
     h.set("sensor.grid", "unavailable")
     h.minute(5)
     assert h.state("switch.hp") == "on" and h.state("select.hp") == "ECO"  # not stopped at once
-    h.minute(8)
+    h.minute(11)
     assert h.state("switch.hp") == "off" and h.state("switch.kid") == "on"  # 12 h: the pump cannot last
     assert h.state("switch.boiler") == "off"
     h.set("sensor.soc", 10)
@@ -408,7 +408,7 @@ def test_hot_water_waits_for_grid_sensor_inverter_and_limit():
     h = tank(NIGHT, 40)
     h.minute(3)
     h.set("binary_sensor.grid", "off")
-    h.minute(2)
+    h.minute(5)  # not for a blink
     assert h.state("switch.ten") == "off"
 
 
@@ -628,3 +628,33 @@ def test_pump_switched_off_by_hand_in_an_outage_starts_when_the_grid_is_back():
         grid(h, True)
         h.minute(20)
         assert h.state("switch.hp") == "off"
+
+
+def test_a_blink_of_the_grid_switches_nothing_off():
+    h = House(kid=20, out=8, soc=37)
+    h.states["calendar.out"]["state"] = "off"
+
+    def grid(on):
+        h.set("binary_sensor.grid", "on" if on else "off")
+        h.set("sensor.grid", "10000" if on else "0")
+
+    h.set("switch.hp", "off")
+    h.minute(5)
+    h.set("switch.hp", "on")      # both by hand, the night the grid came back and blinked
+    h.set("switch.boiler", "on")
+    h.minute(3)
+    for minutes in (2, 1, 3):
+        before = {e: i["state"] for e, i in h.states.items() if e.startswith("switch.")}
+        grid(False)
+        h.minute(minutes)
+        assert {e: i["state"] for e, i in h.states.items() if e.startswith("switch.")} == before
+        grid(True)
+        h.minute(2)
+        assert h.state("switch.hp") == h.state("switch.boiler") == "on"
+    grid(False)
+    h.minute(5)
+    assert h.state("switch.hp") == "off"        # a real outage with a low battery
+    assert h.state("switch.boiler") == "on"     # not on the battery, and a person's choice
+    grid(True)
+    h.minute(6)
+    assert h.state("switch.hp") == "on"

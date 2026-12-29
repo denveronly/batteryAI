@@ -442,7 +442,7 @@ def test_devices_come_on_one_at_a_time():
 
 def test_return_of_the_grid_brings_back_what_was_shed():
     s, memory = settings(ramp_min=5), Memory()
-    for minute, up in ((0, "on"), (1, "off")):
+    for minute, up in ((0, "on"), (1, "off"), (4, "off")):
         states = world(NIGHT + timedelta(minutes=minute), up=up, bed=20)
         states["switch.bed"]["state"] = "on"
         plan(s, states, NIGHT + timedelta(minutes=minute), memory)

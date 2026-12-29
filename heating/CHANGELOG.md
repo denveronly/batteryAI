@@ -1,3 +1,9 @@
+## 0.17.0
+- A blink of the grid shorter than 3 minutes no longer stops the heat pump and the boiler, and what was switched by
+  hand stays so. After a real outage the heat pump may start 5 minutes after its stop instead of 10
+- An electric boiler switched on by hand keeps that through an outage
+- The grid limit has its own buttons on the main screen
+
 ## 0.16.0
 - With the heat pump off, the water floor runs on while the collector is warm and stops when it has been below 30°
   for 25 minutes. Needs the collector's sensor in Settings

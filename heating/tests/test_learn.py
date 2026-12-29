@@ -117,7 +117,7 @@ def test_a_test_ends_when_the_grid_is_lost():
     entity = lab.tests[0]["entity"]
     assert lab.on(entity) or lab.minute() and lab.on(entity)
     lab.set("binary_sensor.grid", "off")
-    lab.minute(2)
+    lab.minute(5)  # not for a blink
     assert not lab.on(entity)
 
 

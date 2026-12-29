@@ -5,6 +5,7 @@ Order of importance: outage protection, the grid limit, room minimums, room prio
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import combinations
@@ -25,6 +26,7 @@ LIFT_MAX = 2.0  # how far above the goal a thermostat standing in another room m
 BOILER_SPARE = 1.5  # extra room needed for a larger boiler stage
 BOILER_PAUSE = 15 * 60
 GRID_HOLD = 5 * 60
+BLINK = 3 * 60  # s without the grid before it is an outage: after a return it often blinks a few times
 PUMP_HOLD = 5 * 60  # s the last reading of the heat pump counts while it is out of the network
 RESTART_KW = 0.5  # extra room needed to switch something on that is off now
 
@@ -45,6 +47,7 @@ class Memory:
     boiler_kw: float = 0.0
     grid: str = "unknown"
     grid_ts: float = 0.0
+    dark_since: float | None = None  # when the grid went away
     boiler_ts: float = 0.0
     totals: list[tuple[float, float, bool]] = field(default_factory=list)  # the grid power of the last minutes
     blocked: dict[str, float] = field(default_factory=dict)  # by the limit, until when
@@ -232,8 +235,33 @@ class Budget:
         return reason
 
 
+def _blink(settings: dict[str, Any], states: States, now: datetime, memory: Memory) -> bool:
+    """The grid has only just gone. Not with a nearly empty battery."""
+    grid, ts = grid_state(settings, states), now.timestamp()
+    if grid == "on":
+        memory.dark_since = None
+    elif grid == "off" and memory.dark_since is None:
+        stamp = (states.get(settings["grid"]["status"]) or {}).get("last_changed")
+        if stamp:
+            memory.dark_since = min(ts, datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp())
+        else:
+            memory.dark_since = ts if memory.grid == "on" else 0.0  # after a start: nobody knows since when
+    soc = number(states, settings["grid"]["soc"])
+    return grid == "off" and ts - memory.dark_since < BLINK and (soc is None or soc > settings["battery"]["reserve"])
+
+
 def plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory) -> dict[str, Any]:
-    """`now` is in the house's time zone. Updates `memory`."""
+    """`now` is in the house's time zone. Updates `memory`, but not for a blink of the grid: what is decided
+    then is shown and not carried out ("blink"), and afterwards everything goes on as before it."""
+    blink = _blink(settings, states, now, memory)
+    result = _plan(settings, states, now, copy.deepcopy(memory) if blink else memory)
+    result["blink"] = blink
+    if blink:
+        result["warnings"].append("Сеть только что пропала. Ждём 3 минуты, пока ничего не выключаем")
+    return result
+
+
+def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memory) -> dict[str, Any]:
     from outlook import outlook  # it uses this module's readers
 
     warnings: list[str] = []

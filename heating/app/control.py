@@ -22,7 +22,7 @@ RETRY_AFTER = 15 * 60
 SETTLE = 90        # s a device may take to report the new state
 RELEASED = 5 * 60  # after a stop: how long our own switching off may still be reported
 RESTART = 10 * 60  # a stop no longer than this is an update: the pump mode ordered before it still counts
-PUMP_PAUSE = 10 * 60  # the compressor is not switched on or off more often
+PUMP_PAUSE = 5 * 60  # the compressor is not switched on or off more often
 
 
 @dataclass
@@ -237,6 +237,8 @@ class Controller:
     def step(self, settings: dict[str, Any], plan: dict[str, Any], states: States, ts: float,
              test: dict[str, Any] | None = None) -> tuple[list[Target], list[dict[str, str]]]:
         """Returns what to send now and events for the log."""
+        if plan.get("blink"):
+            return [], []  # nothing is switched, and what a person has chosen is not forgotten
         if not self.data["on"]:
             self.data.update(orders={}, manual={}, on=True)
             self._adopt(settings, states)
@@ -247,10 +249,12 @@ class Controller:
         if outage and not self.data["outage"]:
             # Saving the battery comes first, but not before a person's word on what runs to the last anyway.
             last = {d["entity"] for r in settings["rooms"] for d in r["devices"] if d["keep"]}
+            last.update(settings["boiler"]["switches"])  # it takes nothing from the battery
             for entity in [e for e in manual if e not in last]:
                 del manual[entity]
         if outage and plan["power"]["out"]:
-            manual.clear()
+            for entity in [e for e in manual if e not in settings["boiler"]["switches"]]:
+                del manual[entity]
         self.data["outage"] = outage
         events += self._by_hand(settings, states, ts)
         hp = settings["heat_pump"]
