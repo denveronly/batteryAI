@@ -1,3 +1,7 @@
+## 0.23.0
+- Electric floors no longer wait for a full battery: at night they start in the main rooms when it is above 70 %, in the
+  others above 85 % (Settings, battery). When the battery would not be full before the next outage it still goes first
+
 ## 0.22.0
 - Hot water: the recirculation pump by hours and by motion, and the tank's pump, which gives heat away when the tank is
   very hot. Off until switched on in Settings, What to control. A pump switched by hand stays so until the next change

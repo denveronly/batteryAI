@@ -828,7 +828,7 @@ def test_an_update_does_not_switch_the_heaters_off():
 
 
 def test_a_small_heater_is_left_alone_until_the_room_is_warm():
-    h = House(kid=20, bed=23, office=23, out=8, soc=60)
+    h = House(kid=20, bed=23, office=23, out=8, soc=75)
     h.settings["rooms"][0]["devices"][0]["keep"] = False
     h.minute(3)
     assert h.state("switch.kid") == "on"

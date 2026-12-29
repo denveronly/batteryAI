@@ -40,7 +40,8 @@ DEFAULTS: dict[str, Any] = {
     "battery": {
         "power": "", "load": "",     # battery power (+ = charging) and the house load behind the inverter
         "capacity_kwh": None, "reserve": 15.0,
-        "charged": 95.0,             # full enough: electric comfort heating may start
+        "charged": 95.0,             # full enough: the hot water may heat
+        "floors_first": 70.0, "floors_rest": 85.0,  # electric floors start above this: in the primary rooms, in the others
     },
     "outage": {
         "schedule": "",              # on = the schedule has an outage now
@@ -252,6 +253,8 @@ def validate(raw: Any) -> dict[str, Any]:
     battery["capacity_kwh"] = _number(battery["capacity_kwh"], "Ёмкость батареи", 0.5, 1000, optional=True)
     battery["reserve"] = _number(battery["reserve"], "Неприкосновенный остаток", 0, 90)
     battery["charged"] = _number(battery["charged"], "Батарея заряжена от", 1, 100)
+    for key in ("floors_first", "floors_rest"):
+        battery[key] = _number(battery[key], "Электрополы: батарея", 0, 99)
     for key in ("schedule", "returns", "next", "emergency"):
         outage[key] = _entity(outage[key], "Отключения")
     outage["unknown_hours"] = _number(outage["unknown_hours"], "Часов без графика", 0.5, 72)

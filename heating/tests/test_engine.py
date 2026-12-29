@@ -637,3 +637,23 @@ def test_a_heater_that_runs_to_the_last_goes_last_at_the_limit():
     assert not wants(False, minutes(1), 29500) and wants(True, minutes(20), 29500)  # within the margin
     assert wants(True, minutes(2), 31000) and not wants(True, minutes(4), 31000)    # really above it
     assert not wants(True, [0], 28500, on="off")  # it is not started into the margin
+
+
+def test_electric_floors_wait_for_the_battery_the_main_rooms_less_than_the_others():
+    s = house()
+    s["rooms"][0]["devices"][0].update(kind="floor", kw=1, keep=False)
+    s["ramp_min"], s["min_switch_min"] = 0, 0
+    rest = [r["name"] for r in s["rooms"] if not r["primary"]]
+
+    def on(soc, kid=20, memory=None, now=NIGHT, **kw):
+        rooms = by_name(charge(soc, 6000, now=now, s=s, memory=memory, out=8, **{"kid": kid, "bed": 23 if s["rooms"][1]["primary"] else 20, "office": 20, **kw}))
+        return rooms["Kid"]["devices"][0]["want"], rooms["Office"]["devices"][0]["want"]
+
+    assert "Office" in rest
+    for soc, kid, expected in ((69, 20, (False, False)), (70, 20, (False, False)), (71, 20, (True, False)), (84, 23, (False, False)), (86, 23, (False, True))):
+        assert on(soc, kid) == expected, (soc, kid)
+    memory = Memory()                      # no clicking at the threshold
+    seen = [on(soc, memory=memory, now=NIGHT + timedelta(minutes=i))[0] for i, soc in enumerate((71, 70, 69, 68, 66, 69, 70, 71))]
+    assert seen == [True, True, True, True, False, False, False, True]
+    assert on(75, next_h=1) == (False, False)  # an outage is close: the battery first
+    assert on(20, kid=15)[0]                   # below the minimum the battery does not matter

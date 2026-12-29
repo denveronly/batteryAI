@@ -24,6 +24,7 @@ WATER_LOST = 5 * 60  # s without the tank's sensor before the emergency cut-off
 WATER_PROOF_H = 2.0  # h the element may run while the tank's sensor does not move
 WATER_LAST = 150  # min of the night tariff left when the tank no longer waits for the battery
 WATER_BACK = 5.0  # the tank is heated again when it is this much below the goal
+SOC_BACK = 3.0  # % the battery may lose again before the floors stop: no clicking at the threshold
 FLOOR_OVER = 1.0  # floors store heat at night until the room is this much above its goal
 WARM_TOP = 28.0  # a floor warmed before the day tariff does not heat a room beyond this
 LIFT_MAX = 2.0  # how far above the goal a thermostat standing in another room may be raised
@@ -47,6 +48,7 @@ class Memory:
     cold: bool = False  # cold enough for the boiler
     late: bool = False  # the battery will not be full before the next outage
     lag_since: float | None = None
+    soc_ready: dict[bool, bool] = field(default_factory=dict)  # is the battery full enough for the electric floors, by primary
     chill_since: float | None = None  # the heat pump is off and the floor's water is cold, since when
     chilled: bool = False  # for long enough: circulating it is of no use
     boiler_kw: float = 0.0
@@ -334,6 +336,11 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
     power = outlook(settings, states, now, memory, outage,
                     (hp_kw if hp_kw is not None else hp["run_kw"] if hp_on else 0.0) + device_kw, keep_kw)
     level, charging = power["level"], power["charging"]
+    from_soc = {True: settings["battery"]["floors_first"], False: settings["battery"]["floors_rest"]}  # the primary rooms and the others
+    for first, edge_soc in from_soc.items():
+        if power["soc"] is not None:
+            memory.soc_ready[first] = power["soc"] > edge_soc - (SOC_BACK if memory.soc_ready.get(first) else 0)
+    ready = {first: not power["late"] and (not charging if power["soc"] is None else memory.soc_ready[first]) for first in from_soc}
     if outage and not memory.outage:
         memory.shed = {d["entity"] for r in rooms for d in r["devices"]
                        if d["running"] and not d["keep"] and d["kind"] != "water_floor"}
@@ -379,7 +386,7 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
     else:
         short_why = "нет связи с тепловым насосом" if hp_dead else ""
     primary_warm = not any(r["demand"] for r in primary)
-    good_night = night and grid_on and primary_warm and not charging and not short
+    good_night = night and grid_on and primary_warm and ready[False] and not short
     for room in rooms:
         if room not in primary:
             # An empty room is held at its minimum and warmed up only on a good night.
@@ -599,8 +606,8 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
                 why = "не его часы" if device["window"] else "дневной тариф, минимум есть"
             elif device["outdoor_max"] is not None and (outdoor is None or outdoor > device["outdoor_max"]):
                 why = f"на улице теплее {device['outdoor_max']:g}°"
-            elif charging and not device["keep"] and device["inverter"]:
-                why = "сначала заряжаем батарею"
+            elif not ready[not extra] and not device["keep"] and device["inverter"]:
+                why = "сначала заряжаем батарею, до отключения мало времени" if power["late"] else f"ждём, пока батарея зарядится до {from_soc[not extra]:g}%"
             elif extra and not primary_warm:
                 why = "сначала " + ", ".join(r["name"] for r in primary if r["demand"])
             elif heating and kind == "heater" and device["on_below"] is None and room["goal"] - temperature < 1:
@@ -654,7 +661,7 @@ def _plan(settings: dict[str, Any], states: States, now: datetime, memory: Memor
             setting = device["set_day"] if not want else \
                 device["set_cold"] if freezing and device["set_cold"] is not None else device["set_night"]
             # A floor that is only "not wanted" keeps its day setpoint; one that must not draw power is stopped.
-            stop = not want and (not grid_on or charging or blocked_now)
+            stop = not want and (not grid_on or charging or not ready[not extra] or blocked_now)
             device.update(want=want, reason=why, setpoint=setting, stop=stop)
 
     # --- Bathhouse pump: pulses, so that it does not cool the whole circuit
