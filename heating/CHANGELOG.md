@@ -1,3 +1,7 @@
+## 0.23.3
+- An electric boiler switched on by hand within a minute of HeatAI's switching it off is now taken for a person's choice:
+  it was missed, and HeatAI switched the boiler off again hours later
+
 ## 0.23.2
 - Car charging goes by the lower of two voltages, the phase's and the charger's own (Settings, car charging): the second
   answers within seconds and is 2-3 V lower under load

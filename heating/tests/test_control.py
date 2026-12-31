@@ -852,3 +852,14 @@ def test_a_small_heater_is_left_alone_until_the_room_is_warm():
     h.set("switch.kid", "on")                   # by hand: also in a warm room, for as long as it takes
     h.minute(60 * 9)
     assert h.state("switch.kid") == "on"
+
+
+def test_a_boiler_switched_on_again_within_a_minute_is_a_persons_too():
+    h = hand_boiler()
+    h.set("sensor.grid", 31000)
+    while h.state("switch.boiler") == "on":
+        h.minute()
+    h.states["switch.boiler"] = {"state": "on", "last_changed": (h.now - timedelta(seconds=30)).isoformat(), "attributes": {}}  # the "off" was never seen
+    h.set("sensor.grid", 27000)
+    h.minute(60 * 6)
+    assert h.state("switch.boiler") == "on"

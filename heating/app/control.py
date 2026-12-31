@@ -250,6 +250,9 @@ class Controller:
                 past = known[entity] = {"state": state, "hand": state == "on" and entity not in kept.get("started", [])}
             elif state == "on" and past["state"] == "off":
                 past["hand"] = not past.get("gone") and (orders.get(entity) or {}).get("wish") != "включить"
+            elif state == "on" and not past["hand"] and (sent := orders.get(entity) or {}).get("wish") == "выключить" \
+                    and _changed_after(states, entity, sent["ts"] + 3):
+                past["hand"] = True  # off by our order and on again before the next look: only a person does that
             elif state == "off" and past["hand"]:
                 past["hand"] = False
                 if (orders.get(entity) or {}).get("wish") != "выключить":
